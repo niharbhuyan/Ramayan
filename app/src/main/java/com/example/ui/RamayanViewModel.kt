@@ -1,0 +1,574 @@
+package com.example.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.audio.NarrationEngine
+import com.example.data.AnalysisState
+import com.example.data.AppTab
+import com.example.data.ArtAspectRatio
+import com.example.data.ArtResolution
+import com.example.data.AudioPlaybackState
+import com.example.data.Episode
+import com.example.data.EpisodeProgress
+import com.example.data.ImageGenState
+import com.example.data.IndianLanguage
+import com.example.data.Kanda
+import com.example.data.PreferencesRepository
+import com.example.data.RamayanAiRepository
+import com.example.data.RamayanCatalog
+import com.example.data.RamayanContentRepository
+import com.example.data.SceneCue
+import com.example.data.ScholarMessage
+import com.example.data.StoryboardGenState
+import com.example.data.TextStreamState
+import com.example.data.UserPreferences
+import com.example.data.db.RamayanDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+private const val TAG = "RamayanViewModel"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RamayanViewModel(
+    application: Application,
+    private val contentRepo: RamayanContentRepository
+) : AndroidViewModel(application) {
+
+    private val prefsRepo = PreferencesRepository(application)
+    private val aiRepo = RamayanAiRepository()
+    private val narrationEngine = NarrationEngine(application)
+
+    private val _selectedTab = MutableStateFlow(AppTab.EPICS)
+    val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _selectedKanda = MutableStateFlow<Kanda?>(null)
+    val selectedKanda: StateFlow<Kanda?> = _selectedKanda.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    val preferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    val audioState: StateFlow<AudioPlaybackState> = narrationEngine.state
+
+    // Reactive Room-backed catalog streams
+    val languages: StateFlow<List<IndianLanguage>> = contentRepo.observeLanguages()
+        .map { if (it.isEmpty()) RamayanCatalog.languages else it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RamayanCatalog.languages)
+
+    val kandas: StateFlow<List<Kanda>> = contentRepo.observeKandas()
+        .map { if (it.isEmpty()) Kanda.entries else it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Kanda.entries)
+
+    val filteredEpisodes: StateFlow<List<Episode>> = combine(_selectedKanda, _searchQuery) { kanda, query ->
+        kanda to query
+    }.flatMapLatest { (kanda, query) ->
+        contentRepo.observeEpisodes(kanda, query)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RamayanCatalog.episodes)
+
+    val cachedEpisodeIds: StateFlow<Set<String>> = preferences
+        .map { it.languageCode }
+        .flatMapLatest { code -> contentRepo.observeLocalizedEpisodeIds(code) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val languageCoverage: StateFlow<Map<String, Int>> = contentRepo.observeLanguageCoverage()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val totalCachedCount: StateFlow<Int> = contentRepo.observeTotalLocalizedCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val progressMap: StateFlow<Map<String, EpisodeProgress>> = contentRepo.observeProgressMap()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private val _activeEpisodeId = MutableStateFlow("ep_01")
+    val activeEpisodeId: StateFlow<String> = _activeEpisodeId.asStateFlow()
+
+    private val _isReaderOpen = MutableStateFlow(false)
+    val isReaderOpen: StateFlow<Boolean> = _isReaderOpen.asStateFlow()
+
+    private val _showLanguagePicker = MutableStateFlow(false)
+    val showLanguagePicker: StateFlow<Boolean> = _showLanguagePicker.asStateFlow()
+
+    private val _readerState = MutableStateFlow<TextStreamState>(TextStreamState.Idle)
+    val readerState: StateFlow<TextStreamState> = _readerState.asStateFlow()
+
+    private val _activeModelUsed = MutableStateFlow("")
+    val activeModelUsed: StateFlow<String> = _activeModelUsed.asStateFlow()
+
+    // Theater & Storyboard state
+    private val _theaterScenes = MutableStateFlow<List<SceneCue>>(RamayanCatalog.episodes.first().defaultScenes)
+    val theaterScenes: StateFlow<List<SceneCue>> = _theaterScenes.asStateFlow()
+
+    private val _storyboardState = MutableStateFlow<StoryboardGenState>(StoryboardGenState.Idle)
+    val storyboardState: StateFlow<StoryboardGenState> = _storyboardState.asStateFlow()
+
+    private val _sceneBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val sceneBitmaps: StateFlow<Map<String, Bitmap>> = _sceneBitmaps.asStateFlow()
+
+    private val _theaterImageState = MutableStateFlow<ImageGenState>(ImageGenState.Idle)
+    val theaterImageState: StateFlow<ImageGenState> = _theaterImageState.asStateFlow()
+
+    // Scholar Chat state
+    private val _scholarMessages = MutableStateFlow(
+        listOf(
+            ScholarMessage(
+                id = "welcome",
+                isUser = false,
+                text = "Namaste! Ask me anything about Valmiki's Ramayan, Tulsidas's Ramcharitmanas, characters, shlokas, dharma insights, or regional retellings in any of the 22 Indian languages or English."
+            )
+        )
+    )
+    val scholarMessages: StateFlow<List<ScholarMessage>> = _scholarMessages.asStateFlow()
+
+    private val _scholarStreamingText = MutableStateFlow<String?>(null)
+    val scholarStreamingText: StateFlow<String?> = _scholarStreamingText.asStateFlow()
+
+    private val _scholarError = MutableStateFlow<String?>(null)
+    val scholarError: StateFlow<String?> = _scholarError.asStateFlow()
+
+    private val _isDeepThinking = MutableStateFlow(false)
+    val isDeepThinking: StateFlow<Boolean> = _isDeepThinking.asStateFlow()
+
+    // Studio Art & Vision state
+    private val _studioImageState = MutableStateFlow<ImageGenState>(ImageGenState.Idle)
+    val studioImageState: StateFlow<ImageGenState> = _studioImageState.asStateFlow()
+
+    private val _visionAnalysisState = MutableStateFlow<AnalysisState>(AnalysisState.Idle)
+    val visionAnalysisState: StateFlow<AnalysisState> = _visionAnalysisState.asStateFlow()
+
+    private var episodeStreamJob: Job? = null
+    private var scholarJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            try {
+                contentRepo.ensureSeeded()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to seed local Ramayan Room database", e)
+            }
+        }
+    }
+
+    val currentLanguage: IndianLanguage
+        get() = languages.value.firstOrNull { it.code == preferences.value.languageCode }
+            ?: RamayanCatalog.findLanguage(preferences.value.languageCode)
+
+    val currentEpisode: Episode
+        get() = RamayanCatalog.findEpisode(_activeEpisodeId.value)
+
+    fun selectTab(tab: AppTab) {
+        _selectedTab.value = tab
+        if (tab == AppTab.THEATER) {
+            loadScenesForCurrentEpisode()
+        }
+    }
+
+    fun selectKanda(kanda: Kanda?) {
+        _selectedKanda.value = kanda
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun openLanguagePicker() {
+        _showLanguagePicker.value = true
+    }
+
+    fun closeLanguagePicker() {
+        _showLanguagePicker.value = false
+    }
+
+    fun selectLanguage(language: IndianLanguage) {
+        _showLanguagePicker.value = false
+        viewModelScope.launch {
+            prefsRepo.setLanguage(language.code)
+            if (_isReaderOpen.value) {
+                loadEpisodeContent(currentEpisode, language, forceRegenerate = false)
+            }
+            if (_selectedTab.value == AppTab.THEATER) {
+                _theaterScenes.value = contentRepo.getScenesForEpisode(currentEpisode, language.code)
+            }
+        }
+    }
+
+    fun toggleDarkMode(currentDark: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setDarkMode(!currentDark)
+        }
+    }
+
+    fun adjustFontScale(delta: Float) {
+        viewModelScope.launch {
+            prefsRepo.setFontScale(preferences.value.readerFontScale + delta)
+        }
+    }
+
+    fun openEpisode(episode: Episode, autoOpenReader: Boolean = true) {
+        _activeEpisodeId.value = episode.id
+        _storyboardState.value = StoryboardGenState.Idle
+        _theaterImageState.value = ImageGenState.Idle
+        if (autoOpenReader) {
+            _isReaderOpen.value = true
+        }
+        viewModelScope.launch {
+            prefsRepo.setLastEpisodeId(episode.id)
+            contentRepo.recordRead(episode.id)
+            _theaterScenes.value = contentRepo.getScenesForEpisode(episode, currentLanguage.code)
+            loadEpisodeContent(episode, currentLanguage, forceRegenerate = false)
+        }
+    }
+
+    fun closeReader() {
+        _isReaderOpen.value = false
+    }
+
+    fun openEpisodeInTheater(episode: Episode) {
+        _activeEpisodeId.value = episode.id
+        _storyboardState.value = StoryboardGenState.Idle
+        _theaterImageState.value = ImageGenState.Idle
+        _isReaderOpen.value = false
+        _selectedTab.value = AppTab.THEATER
+        loadScenesForCurrentEpisode(episode)
+    }
+
+    fun openEpisodeInAudio(episode: Episode) {
+        _activeEpisodeId.value = episode.id
+        _isReaderOpen.value = false
+        _selectedTab.value = AppTab.AUDIO
+        playEpisodeAudio(episode)
+    }
+
+    fun toggleBookmark(episodeId: String) {
+        viewModelScope.launch {
+            contentRepo.toggleBookmark(episodeId)
+        }
+    }
+
+    fun toggleCompleted(episodeId: String) {
+        viewModelScope.launch {
+            contentRepo.toggleCompleted(episodeId)
+        }
+    }
+
+    fun loadEpisodeContent(
+        episode: Episode = currentEpisode,
+        language: IndianLanguage = currentLanguage,
+        forceRegenerate: Boolean = false
+    ) {
+        episodeStreamJob?.cancel()
+        viewModelScope.launch {
+            if (!forceRegenerate) {
+                val cached = contentRepo.getLocalization(episode.id, language.code)
+                if (cached != null && cached.fullText.isNotBlank()) {
+                    _activeModelUsed.value = cached.modelUsed
+                    _readerState.value = TextStreamState.Success(cached.fullText, fromCache = true)
+                    return@launch
+                }
+            }
+            if (forceRegenerate) {
+                generateFullEpisode(episode, language)
+            } else {
+                _activeModelUsed.value = ""
+                _readerState.value = TextStreamState.Idle
+            }
+        }
+    }
+
+    fun generateFullEpisode(
+        episode: Episode = currentEpisode,
+        language: IndianLanguage = currentLanguage
+    ) {
+        episodeStreamJob?.cancel()
+        episodeStreamJob = viewModelScope.launch {
+            _readerState.value = TextStreamState.Loading
+            try {
+                var finalText = ""
+                var usedModel = "gemini-4-hydrogen"
+                aiRepo.streamEpisode(episode, language).collect { (text, model) ->
+                    finalText = text
+                    usedModel = model
+                    _activeModelUsed.value = model
+                    _readerState.value = TextStreamState.Streaming(text)
+                }
+                if (finalText.isNotBlank()) {
+                    contentRepo.saveLocalization(
+                        episode = episode,
+                        languageCode = language.code,
+                        fullText = finalText,
+                        modelUsed = usedModel
+                    )
+                    _readerState.value = TextStreamState.Success(finalText, fromCache = false)
+                } else {
+                    _readerState.value = TextStreamState.Error("The model returned an empty episode. Please try again.")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Episode generation timed out", e)
+                _readerState.value = TextStreamState.Error("Generation timed out. Tap Retry to continue.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Episode generation failed", e)
+                _readerState.value = TextStreamState.Error(
+                    e.localizedMessage ?: "Unable to write episode right now. Check connection and try again."
+                )
+            }
+        }
+    }
+
+    // Audio controls
+    fun playEpisodeAudio(episode: Episode = currentEpisode) {
+        viewModelScope.launch {
+            val lang = currentLanguage
+            val cached = contentRepo.getLocalization(episode.id, lang.code)
+            val textToSpeak = when {
+                cached != null && cached.fullText.isNotBlank() -> cached.fullText
+                _readerState.value is TextStreamState.Success && _activeEpisodeId.value == episode.id ->
+                    (_readerState.value as TextStreamState.Success).text
+                else -> buildString {
+                    append(episode.title).append(". ")
+                    append(episode.openingShloka).append(". ")
+                    append(episode.shlokaMeaning).append(". ")
+                    append(episode.summary).append(" ")
+                    append("Dharma reflection: ").append(episode.dharmaLesson)
+                }
+            }
+            narrationEngine.startEpisodeNarration(
+                episodeId = episode.id,
+                rawText = textToSpeak,
+                localeTag = lang.ttsLocaleTag,
+                rate = preferences.value.speechRate
+            )
+        }
+    }
+
+    fun speakCustomText(text: String, episodeId: String = _activeEpisodeId.value) {
+        narrationEngine.startEpisodeNarration(
+            episodeId = episodeId,
+            rawText = text,
+            localeTag = currentLanguage.ttsLocaleTag,
+            rate = preferences.value.speechRate
+        )
+    }
+
+    fun togglePlayPauseAudio() {
+        val current = narrationEngine.state.value
+        when {
+            current.isPlaying -> narrationEngine.pause()
+            current.isPaused -> narrationEngine.resume()
+            else -> playEpisodeAudio(currentEpisode)
+        }
+    }
+
+    fun stopAudio() = narrationEngine.stop()
+    fun skipNextParagraph() = narrationEngine.skipNext()
+    fun skipPrevParagraph() = narrationEngine.skipPrevious()
+    fun toggleTanpuraDrone() = narrationEngine.toggleTanpuraDrone()
+
+    fun setSpeechRate(rate: Float) {
+        narrationEngine.setSpeechRate(rate)
+        viewModelScope.launch { prefsRepo.setSpeechRate(rate) }
+    }
+
+    // Theater & Storyboard generation (persisted in Room!)
+    private fun loadScenesForCurrentEpisode(episode: Episode = currentEpisode) {
+        viewModelScope.launch {
+            _theaterScenes.value = contentRepo.getScenesForEpisode(episode, currentLanguage.code)
+        }
+    }
+
+    fun generateAiStoryboard(episode: Episode = currentEpisode) {
+        viewModelScope.launch {
+            _storyboardState.value = StoryboardGenState.Loading
+            try {
+                val lang = currentLanguage
+                val scenes = aiRepo.generateStoryboardScenes(episode, lang)
+                contentRepo.saveScenes(episode.id, lang.code, scenes)
+                _theaterScenes.value = scenes
+                _storyboardState.value = StoryboardGenState.Success(scenes)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Storyboard generation timed out", e)
+                _storyboardState.value = StoryboardGenState.Error("Storyboard generation timed out. Please retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Storyboard generation failed", e)
+                _storyboardState.value = StoryboardGenState.Error(
+                    e.localizedMessage ?: "Could not generate storyboard scenes."
+                )
+            }
+        }
+    }
+
+    fun generateTheaterSceneImage(
+        episode: Episode,
+        scene: SceneCue,
+        aspectRatio: ArtAspectRatio = ArtAspectRatio.LANDSCAPE_16_9,
+        resolution: ArtResolution = ArtResolution.SIZE_4K
+    ) {
+        viewModelScope.launch {
+            _theaterImageState.value = ImageGenState.Loading
+            try {
+                val bmp = aiRepo.generateIllustration(
+                    prompt = scene.visualPrompt,
+                    aspectRatio = aspectRatio,
+                    resolution = resolution
+                )
+                val key = "${episode.id}_s${scene.sceneNumber}"
+                _sceneBitmaps.update { it + (key to bmp) }
+                _theaterImageState.value = ImageGenState.Success(bmp, scene.heading)
+            } catch (e: TimeoutCancellationException) {
+                _theaterImageState.value = ImageGenState.Error("Image synthesis timed out after 60 seconds.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Theater image generation failed", e)
+                _theaterImageState.value = ImageGenState.Error(
+                    e.localizedMessage ?: "Failed to generate scene artwork. Ensure billing/quota is enabled."
+                )
+            }
+        }
+    }
+
+    // Scholar Q&A
+    fun toggleDeepThinking() {
+        _isDeepThinking.update { !it }
+    }
+
+    fun askScholar(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) return
+        scholarJob?.cancel()
+
+        val userMsg = ScholarMessage(id = UUID.randomUUID().toString(), isUser = true, text = trimmed)
+        val priorHistory = _scholarMessages.value
+        val deep = _isDeepThinking.value
+        _scholarMessages.update { it + userMsg }
+        _scholarError.value = null
+        _scholarStreamingText.value = ""
+
+        scholarJob = viewModelScope.launch {
+            try {
+                var finalReply = ""
+                aiRepo.streamScholarReply(
+                    history = priorHistory,
+                    userQuestion = trimmed,
+                    language = currentLanguage,
+                    deepThinking = deep
+                ).collect { accumulated ->
+                    finalReply = accumulated
+                    _scholarStreamingText.value = accumulated
+                }
+                if (finalReply.isNotBlank()) {
+                    _scholarMessages.update {
+                        it + ScholarMessage(
+                            id = UUID.randomUUID().toString(),
+                            isUser = false,
+                            text = finalReply,
+                            isDeepThought = deep
+                        )
+                    }
+                } else {
+                    _scholarError.value = "Scholar returned an empty response."
+                }
+                _scholarStreamingText.value = null
+            } catch (e: TimeoutCancellationException) {
+                _scholarStreamingText.value = null
+                _scholarError.value = "Response timed out. Please try again."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Scholar chat failed", e)
+                _scholarStreamingText.value = null
+                _scholarError.value = e.localizedMessage ?: "Failed to reach the scholar."
+            }
+        }
+    }
+
+    // Studio Art Generator
+    fun generateStudioArt(
+        prompt: String,
+        aspectRatio: ArtAspectRatio,
+        resolution: ArtResolution
+    ) {
+        if (prompt.isBlank()) return
+        viewModelScope.launch {
+            _studioImageState.value = ImageGenState.Loading
+            try {
+                val bmp = aiRepo.generateIllustration(prompt, aspectRatio, resolution)
+                _studioImageState.value = ImageGenState.Success(bmp, prompt)
+            } catch (e: TimeoutCancellationException) {
+                _studioImageState.value = ImageGenState.Error("Image generation timed out after 60 seconds.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Studio image generation failed", e)
+                _studioImageState.value = ImageGenState.Error(
+                    e.localizedMessage ?: "Image generation failed. Verify quota or billing plan."
+                )
+            }
+        }
+    }
+
+    // Multimodal Vision Analysis
+    fun analyzeSacredPhoto(bitmap: Bitmap, question: String) {
+        viewModelScope.launch {
+            _visionAnalysisState.value = AnalysisState.Loading
+            try {
+                val answer = aiRepo.analyzeSacredImage(bitmap, question, currentLanguage)
+                _visionAnalysisState.value = AnalysisState.Success(answer)
+            } catch (e: TimeoutCancellationException) {
+                _visionAnalysisState.value = AnalysisState.Error("Analysis timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Image analysis failed", e)
+                _visionAnalysisState.value = AnalysisState.Error(
+                    e.localizedMessage ?: "Could not analyze this image."
+                )
+            }
+        }
+    }
+
+    fun clearVisionAnalysis() {
+        _visionAnalysisState.value = AnalysisState.Idle
+    }
+
+    override fun onCleared() {
+        narrationEngine.release()
+        super.onCleared()
+    }
+
+    class Factory(
+        private val application: Application,
+        private val repository: RamayanContentRepository =
+            RamayanContentRepository(RamayanDatabase.getInstance(application))
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            if (modelClass.isAssignableFrom(RamayanViewModel::class.java)) {
+                return RamayanViewModel(application, repository) as T
+            }
+            throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Ramayan",
+  "description": "Experience the full Ramayan episode by episode across all 22 Indian languages and English, with streaming narration, audio storytelling, AI-illustrated scenes, and interactive storyboard theater.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

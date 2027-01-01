@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Ramayan</string>
+    <string name="nav_epics">Epics</string>
+    <string name="nav_audio">Audio</string>
+    <string name="nav_theater">Theater</string>
+    <string name="nav_scholar">Scholar</string>
+    <string name="select_language">Select language</string>
+    <string name="search_languages">Search 23 languages…</string>
+    <string name="write_episode">Write Full Episode</string>
+    <string name="listen_now">Listen</string>
+    <string name="watch_theater">Theater</string>
+    <string name="continue_journey">Continue the Journey</string>
+    <string name="all_kandas">All Kandas</string>
+    <string name="dharma_reflection">Dharma Reflection</string>
+    <string name="tanpura_ambience">Tanpura Ambience</string>
+    <string name="generate_scene_art">Generate AI Scene Art</string>
+    <string name="deep_thinking">Deep Reflection</string>
+    <string name="analyze_image">Analyze Sacred Art</string>
+</resources>
