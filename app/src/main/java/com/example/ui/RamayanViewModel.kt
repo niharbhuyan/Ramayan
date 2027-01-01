@@ -108,6 +108,9 @@ class RamayanViewModel(
     private val _showLanguagePicker = MutableStateFlow(false)
     val showLanguagePicker: StateFlow<Boolean> = _showLanguagePicker.asStateFlow()
 
+    private val _showAudioSheet = MutableStateFlow(false)
+    val showAudioSheet: StateFlow<Boolean> = _showAudioSheet.asStateFlow()
+
     private val _readerState = MutableStateFlow<TextStreamState>(TextStreamState.Idle)
     val readerState: StateFlow<TextStreamState> = _readerState.asStateFlow()
 
@@ -379,9 +382,21 @@ class RamayanViewModel(
         }
     }
 
-    fun stopAudio() = narrationEngine.stop()
+    fun openAudioSheet() {
+        _showAudioSheet.value = true
+    }
+
+    fun closeAudioSheet() {
+        _showAudioSheet.value = false
+    }
+
+    fun stopAudio() {
+        narrationEngine.stop()
+        _showAudioSheet.value = false
+    }
     fun skipNextParagraph() = narrationEngine.skipNext()
     fun skipPrevParagraph() = narrationEngine.skipPrevious()
+    fun seekToParagraph(index: Int) = narrationEngine.seekToParagraph(index)
     fun toggleTanpuraDrone() = narrationEngine.toggleTanpuraDrone()
 
     fun setSpeechRate(rate: Float) {

@@ -33,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppTab
 import com.example.data.RamayanCatalog
+import com.example.ui.components.AudioPlayerBottomSheet
+import com.example.ui.components.FloatingMiniAudioBar
 import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.RamayanWatermarkLayer
 import com.example.ui.screens.AudioScreen
@@ -67,6 +70,7 @@ fun RamayanApp(viewModel: RamayanViewModel) {
     val activeEpisodeId by viewModel.activeEpisodeId.collectAsStateWithLifecycle()
     val isReaderOpen by viewModel.isReaderOpen.collectAsStateWithLifecycle()
     val showLanguagePicker by viewModel.showLanguagePicker.collectAsStateWithLifecycle()
+    val showAudioSheet by viewModel.showAudioSheet.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val cachedIds by viewModel.cachedEpisodeIds.collectAsStateWithLifecycle()
     val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
@@ -112,7 +116,10 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                     onFontScaleDelta = { viewModel.adjustFontScale(it) },
                     onToggleBookmark = { viewModel.toggleBookmark(activeEpisode.id) },
                     onToggleCompleted = { viewModel.toggleCompleted(activeEpisode.id) },
-                    onListen = { viewModel.playEpisodeAudio(activeEpisode) },
+                    onListen = {
+                        viewModel.playEpisodeAudio(activeEpisode)
+                        viewModel.openAudioSheet()
+                    },
                     onStopAudio = { viewModel.stopAudio() },
                     onWatchTheater = { viewModel.openEpisodeInTheater(activeEpisode) }
                 )
@@ -261,6 +268,26 @@ fun RamayanApp(viewModel: RamayanViewModel) {
             }
         }
 
+            // Floating mini narration player pill anchored cleanly above navigation bar / reader bar
+            val audioEpisode = audioState.currentEpisodeId?.let { RamayanCatalog.findEpisode(it) }
+            if (selectedTab != AppTab.AUDIO) {
+                FloatingMiniAudioBar(
+                    episode = audioEpisode,
+                    language = language,
+                    audioState = audioState,
+                    onExpand = { viewModel.openAudioSheet() },
+                    onTogglePlayPause = { viewModel.togglePlayPauseAudio() },
+                    onClose = { viewModel.stopAudio() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(
+                            horizontal = 14.dp,
+                            vertical = if (isReaderOpen) 76.dp else 88.dp
+                        )
+                )
+            }
+
             // Subtle global watermark layer rendered softly across the entire app
             RamayanWatermarkLayer(
                 isDarkTheme = useDark,
@@ -269,6 +296,22 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(bottom = if (isReaderOpen) 64.dp else 80.dp)
             )
+
+            if (showAudioSheet) {
+                AudioPlayerBottomSheet(
+                    episode = audioEpisode ?: activeEpisode,
+                    language = language,
+                    audioState = audioState,
+                    onTogglePlayPause = { viewModel.togglePlayPauseAudio() },
+                    onSeekToParagraph = { viewModel.seekToParagraph(it) },
+                    onSkipPrev = { viewModel.skipPrevParagraph() },
+                    onSkipNext = { viewModel.skipNextParagraph() },
+                    onStop = { viewModel.stopAudio() },
+                    onSetSpeed = { viewModel.setSpeechRate(it) },
+                    onToggleTanpura = { viewModel.toggleTanpuraDrone() },
+                    onDismiss = { viewModel.closeAudioSheet() }
+                )
+            }
 
             if (showLanguagePicker) {
                 LanguagePickerSheet(

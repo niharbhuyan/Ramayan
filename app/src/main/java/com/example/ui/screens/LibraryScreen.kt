@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,7 +35,9 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,7 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,9 +70,11 @@ import com.example.data.EpisodeProgress
 import com.example.data.IndianLanguage
 import com.example.data.Kanda
 import com.example.data.RamayanCatalog
+import com.example.ui.components.AdBannerSlot
 import com.example.ui.components.BadgeTag
 import com.example.ui.components.EpicArtwork
 import com.example.ui.components.GoldenDivider
+import com.example.ui.components.KandaBrowserSection
 import com.example.ui.components.LanguageSelectorPill
 import com.example.ui.components.RamayanLogoBadge
 import com.example.ui.components.RamayanVideoWatermark
@@ -92,6 +102,17 @@ fun LibraryScreen(
     onToggleBookmark: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val privacyPolicyUrl = stringResource(R.string.privacy_policy_url)
+    val openPrivacyPolicy = {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(privacyPolicyUrl))
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, privacyPolicyUrl, Toast.LENGTH_LONG).show()
+        }
+    }
+
     val continueEpisode = remember(lastEpisodeId) { RamayanCatalog.findEpisode(lastEpisodeId) }
     val completedCount = remember(progressMap) { progressMap.values.count { it.isCompleted } }
 
@@ -142,6 +163,16 @@ fun LibraryScreen(
                             language = language,
                             onClick = onOpenLanguagePicker
                         )
+                        IconButton(
+                            onClick = openPrivacyPolicy,
+                            modifier = Modifier.testTag("privacy_policy_header_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PrivacyTip,
+                                contentDescription = stringResource(R.string.privacy_policy),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
                         IconButton(
                             onClick = onToggleTheme,
                             modifier = Modifier.testTag("theme_toggle_button")
@@ -309,6 +340,16 @@ fun LibraryScreen(
                 }
             }
 
+            // Rich 7-Kanda Visual Browser with Imagery & Episode Counts
+            item {
+                KandaBrowserSection(
+                    kandas = kandas,
+                    selectedKanda = selectedKanda,
+                    progressMap = progressMap,
+                    onSelectKanda = onSelectKanda
+                )
+            }
+
             // Search bar
             item {
                 OutlinedTextField(
@@ -406,6 +447,54 @@ fun LibraryScreen(
                     onBookmark = { onToggleBookmark(episode.id) },
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
+            }
+
+            // About & Privacy Policy footer card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    onClick = openPrivacyPolicy,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("privacy_policy_footer_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        RamayanLogoBadge(size = 36.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Privacy Policy",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Ramayan · com.niharsales.ramayan",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open Privacy Policy",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Non-intrusive AdMob banner anchored at end of feed
+            item {
+                AdBannerSlot(modifier = Modifier.padding(top = 8.dp))
             }
         }
     }

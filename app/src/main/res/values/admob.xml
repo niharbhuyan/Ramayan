@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="admob_app_id" translatable="false">ca-app-pub-4880243637225183~5237913877</string>
+
+    <!-- User-provided AdMob production ad unit IDs -->
+    <string name="admob_unit_banner" translatable="false">ca-app-pub-4880243637225183/6112011844</string>
+    <string name="admob_unit_interstitial" translatable="false">ca-app-pub-4880243637225183/2172766839</string>
+    <string name="admob_unit_rewarded" translatable="false">ca-app-pub-4880243637225183/5619746771</string>
+    <string name="admob_unit_rewarded_interstitial" translatable="false">ca-app-pub-4880243637225183/8957667036</string>
+    <string name="admob_unit_native" translatable="false">ca-app-pub-4880243637225183/2392258685</string>
+    <string name="admob_unit_app_open" translatable="false">ca-app-pub-4880243637225183/7614520578</string>
+
+    <!-- app-ads.txt verification record -->
+    <string name="admob_app_ads_txt_line" translatable="false">google.com, pub-4880243637225183, DIRECT, f08c47fec0942fa0</string>
+    <string name="admob_app_ads_txt_url" translatable="false">https://niharbhuyan.github.io/app-ads.txt</string>
+</resources>

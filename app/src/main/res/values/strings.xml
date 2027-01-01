@@ -16,4 +16,6 @@
     <string name="generate_scene_art">Generate AI Scene Art</string>
     <string name="deep_thinking">Deep Reflection</string>
     <string name="analyze_image">Analyze Sacred Art</string>
+    <string name="privacy_policy">Privacy Policy</string>
+    <string name="privacy_policy_url" translatable="false">https://sites.google.com/view/ramayan-privacy-policy/home</string>
 </resources>

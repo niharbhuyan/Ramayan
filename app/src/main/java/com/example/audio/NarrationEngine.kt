@@ -227,16 +227,21 @@ class NarrationEngine(context: Context) {
     fun skipPrevious() {
         if (currentParagraphs.isEmpty()) return
         val prev = (activeIndex - 1).coerceAtLeast(0)
-        activeIndex = prev
+        seekToParagraph(prev)
+    }
+
+    fun seekToParagraph(index: Int) {
+        if (currentParagraphs.isEmpty()) return
+        val target = index.coerceIn(0, currentParagraphs.lastIndex)
+        activeIndex = target
+        _state.update {
+            it.copy(
+                currentParagraphIndex = target,
+                currentParagraphText = currentParagraphs[target]
+            )
+        }
         if (!isStoppedByUser || _state.value.isPlaying) {
-            speakParagraph(prev)
-        } else {
-            _state.update {
-                it.copy(
-                    currentParagraphIndex = prev,
-                    currentParagraphText = currentParagraphs[prev]
-                )
-            }
+            speakParagraph(target)
         }
     }
 
