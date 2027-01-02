@@ -42,9 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppTab
 import com.example.data.RamayanCatalog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import com.example.ui.components.AudioPlayerBottomSheet
 import com.example.ui.components.FloatingMiniAudioBar
 import com.example.ui.components.LanguagePickerSheet
+import com.example.ui.components.MediaTrackSwitcherSheet
 import com.example.ui.components.RamayanWatermarkLayer
 import com.example.ui.screens.AudioScreen
 import com.example.ui.screens.LibraryScreen
@@ -53,6 +55,7 @@ import com.example.ui.screens.ScholarScreen
 import com.example.ui.screens.TheaterScreen
 import com.example.ui.theme.RamayanTheme
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RamayanApp(viewModel: RamayanViewModel) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -61,7 +64,8 @@ fun RamayanApp(viewModel: RamayanViewModel) {
 
     val languages by viewModel.languages.collectAsStateWithLifecycle()
     val kandas by viewModel.kandas.collectAsStateWithLifecycle()
-    val filteredEpisodes by viewModel.filteredEpisodes.collectAsStateWithLifecycle()
+    val filteredEpisodes by viewModel.managedEpisodes.collectAsStateWithLifecycle()
+    val episodeFilterMode by viewModel.episodeFilterMode.collectAsStateWithLifecycle()
     val languageCoverage by viewModel.languageCoverage.collectAsStateWithLifecycle()
     val totalCachedCount by viewModel.totalCachedCount.collectAsStateWithLifecycle()
 
@@ -71,12 +75,16 @@ fun RamayanApp(viewModel: RamayanViewModel) {
     val isReaderOpen by viewModel.isReaderOpen.collectAsStateWithLifecycle()
     val showLanguagePicker by viewModel.showLanguagePicker.collectAsStateWithLifecycle()
     val showAudioSheet by viewModel.showAudioSheet.collectAsStateWithLifecycle()
+    val showMediaTracksSheet by viewModel.showMediaTracksSheet.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val cachedIds by viewModel.cachedEpisodeIds.collectAsStateWithLifecycle()
     val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
     val readerState by viewModel.readerState.collectAsStateWithLifecycle()
     val modelUsed by viewModel.activeModelUsed.collectAsStateWithLifecycle()
     val audioState by viewModel.audioState.collectAsStateWithLifecycle()
+    val streamState by viewModel.streamState.collectAsStateWithLifecycle()
+    val activeMediaManifest by viewModel.activeMediaManifest.collectAsStateWithLifecycle()
+    val mediaTrackCounts by viewModel.mediaTrackCounts.collectAsStateWithLifecycle()
 
     val theaterScenes by viewModel.theaterScenes.collectAsStateWithLifecycle()
     val storyboardState by viewModel.storyboardState.collectAsStateWithLifecycle()
@@ -104,14 +112,20 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                 ReaderScreen(
                     episode = activeEpisode,
                     language = language,
+                    languages = languages,
                     readerState = readerState,
                     modelUsed = modelUsed,
                     fontScale = prefs.readerFontScale,
                     progress = progressMap[activeEpisode.id],
                     audioState = audioState,
+                    streamingPlayer = viewModel.streamingEngine.player,
+                    streamState = streamState,
+                    mediaManifest = activeMediaManifest,
                     isDarkTheme = useDark,
                     onBack = { viewModel.closeReader() },
                     onOpenLanguagePicker = { viewModel.openLanguagePicker() },
+                    onSelectLanguage = { viewModel.selectLanguage(it) },
+                    onOpenTracksSheet = { viewModel.openMediaTracksSheet() },
                     onGenerateEpisode = { viewModel.generateFullEpisode(activeEpisode, language) },
                     onFontScaleDelta = { viewModel.adjustFontScale(it) },
                     onToggleBookmark = { viewModel.toggleBookmark(activeEpisode.id) },
@@ -120,7 +134,15 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                         viewModel.playEpisodeAudio(activeEpisode)
                         viewModel.openAudioSheet()
                     },
+                    onToggleAudioPlayPause = { viewModel.togglePlayPauseAudio() },
+                    onSkipPrevParagraph = { viewModel.skipPrevParagraph() },
+                    onSkipNextParagraph = { viewModel.skipNextParagraph() },
+                    onToggleTanpura = { viewModel.toggleTanpuraDrone() },
+                    onCycleSpeed = { viewModel.cycleSpeechRate() },
                     onStopAudio = { viewModel.stopAudio() },
+                    onPlayVideoStream = { viewModel.playEpisodeVideoStream() },
+                    onToggleStreamPlayPause = { viewModel.toggleMediaStreamPlayPause() },
+                    onSeekStream = { viewModel.seekMediaStream(it) },
                     onWatchTheater = { viewModel.openEpisodeInTheater(activeEpisode) }
                 )
             } else {
@@ -192,18 +214,23 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                             when (tab) {
                                 AppTab.EPICS -> LibraryScreen(
                                     language = language,
+                                    languages = languages,
                                     kandas = kandas,
                                     episodes = filteredEpisodes,
                                     selectedKanda = selectedKanda,
+                                    episodeFilterMode = episodeFilterMode,
                                     searchQuery = searchQuery,
                                     cachedIds = cachedIds,
+                                    mediaTrackCounts = mediaTrackCounts,
                                     totalCachedCount = totalCachedCount,
                                     progressMap = progressMap,
                                     lastEpisodeId = prefs.lastEpisodeId,
                                     isDarkTheme = useDark,
                                     onToggleTheme = { viewModel.toggleDarkMode(useDark) },
                                     onOpenLanguagePicker = { viewModel.openLanguagePicker() },
+                                    onSelectLanguage = { viewModel.selectLanguage(it) },
                                     onSelectKanda = { viewModel.selectKanda(it) },
+                                    onSelectFilterMode = { viewModel.selectEpisodeFilterMode(it) },
                                     onSearchChange = { viewModel.updateSearchQuery(it) },
                                     onOpenEpisode = { viewModel.openEpisode(it) },
                                     onPlayAudio = { viewModel.openEpisodeInAudio(it) },
@@ -213,12 +240,18 @@ fun RamayanApp(viewModel: RamayanViewModel) {
 
                                 AppTab.AUDIO -> AudioScreen(
                                     language = language,
+                                    languages = languages,
                                     activeEpisode = activeEpisode,
                                     audioState = audioState,
+                                    streamState = streamState,
                                     cachedIds = cachedIds,
+                                    mediaTrackCounts = mediaTrackCounts,
                                     onOpenLanguagePicker = { viewModel.openLanguagePicker() },
+                                    onSelectLanguage = { viewModel.selectLanguage(it) },
+                                    onOpenTracksSheet = { viewModel.openMediaTracksSheet() },
                                     onPlayEpisode = { viewModel.playEpisodeAudio(it) },
                                     onTogglePlayPause = { viewModel.togglePlayPauseAudio() },
+                                    onToggleStreamPlayPause = { viewModel.toggleMediaStreamPlayPause() },
                                     onStop = { viewModel.stopAudio() },
                                     onSkipNext = { viewModel.skipNextParagraph() },
                                     onSkipPrev = { viewModel.skipPrevParagraph() },
@@ -234,7 +267,11 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                                     sceneBitmaps = sceneBitmaps,
                                     imageGenState = theaterImageState,
                                     audioState = audioState,
+                                    streamingPlayer = viewModel.streamingEngine.player,
+                                    streamState = streamState,
+                                    mediaManifest = activeMediaManifest,
                                     onOpenLanguagePicker = { viewModel.openLanguagePicker() },
+                                    onOpenTracksSheet = { viewModel.openMediaTracksSheet() },
                                     onSelectEpisode = { viewModel.openEpisodeInTheater(it) },
                                     onGenerateStoryboard = { viewModel.generateAiStoryboard(activeEpisode) },
                                     onGenerateSceneImage = { scene, ratio, res ->
@@ -242,7 +279,11 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                                     },
                                     onSpeakScene = { text -> viewModel.speakCustomText(text, activeEpisode.id) },
                                     onStopAudio = { viewModel.stopAudio() },
-                                    onToggleTanpura = { viewModel.toggleTanpuraDrone() }
+                                    onToggleTanpura = { viewModel.toggleTanpuraDrone() },
+                                    onToggleStreamPlayPause = { viewModel.toggleMediaStreamPlayPause() },
+                                    onSeekStream = { viewModel.seekMediaStream(it) },
+                                    onRetryStream = { viewModel.playEpisodeVideoStream() },
+                                    onSetStreamSubtitles = { viewModel.setStreamSubtitlesEnabled(it) }
                                 )
 
                                 AppTab.SCHOLAR -> ScholarScreen(
@@ -310,6 +351,30 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                     onSetSpeed = { viewModel.setSpeechRate(it) },
                     onToggleTanpura = { viewModel.toggleTanpuraDrone() },
                     onDismiss = { viewModel.closeAudioSheet() }
+                )
+            }
+
+            if (showMediaTracksSheet) {
+                MediaTrackSwitcherSheet(
+                    episode = activeEpisode,
+                    languages = languages,
+                    activeLanguage = language,
+                    manifest = activeMediaManifest,
+                    streamState = streamState,
+                    onSelectLanguage = { viewModel.selectLanguage(it) },
+                    onSelectEmbeddedAudio = { viewModel.selectEmbeddedAudioTrack(it) },
+                    onSelectEmbeddedSubtitle = { viewModel.selectEmbeddedSubtitleTrack(it) },
+                    onDisableSubtitles = { viewModel.disableStreamSubtitles() },
+                    onSaveTrack = { kind, code, url -> viewModel.saveEpisodeMediaTrack(kind, code, url) },
+                    onRemoveTrack = { kind, code -> viewModel.removeEpisodeMediaTrack(kind, code) },
+                    onPlayVideoStream = { viewModel.playEpisodeVideoStream() },
+                    onPlayAudioStream = { viewModel.playEpisodeAudioStream() },
+                    onUseStoryboardMode = {
+                        viewModel.stopMediaStream()
+                        viewModel.closeMediaTracksSheet()
+                    },
+                    onOpenAllLanguages = { viewModel.openLanguagePicker() },
+                    onDismiss = { viewModel.closeMediaTracksSheet() }
                 )
             }
 

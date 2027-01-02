@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@string/recaptcha_site_key,@string/admob_app_id,@string/admob_unit_*,@string/admob_app_ads_txt_*,@string/privacy_policy_url" />

@@ -135,3 +135,38 @@ data class LanguageCoverageCount(
     val languageCode: String,
     val savedCount: Int
 )
+
+/**
+ * Stores streamable media tracks per episode and language:
+ * - trackType: "VIDEO" (shared HLS/DASH/MP4 video, languageCode = "und" or source language)
+ * - trackType: "AUDIO_VOICEOVER" (per-language audio voiceover stream)
+ * - trackType: "SUBTITLE" (per-language VTT/SRT subtitle track)
+ */
+@Entity(
+    tableName = "episode_media_tracks",
+    primaryKeys = ["episodeId", "languageCode", "trackType"],
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["episodeId"]), Index(value = ["languageCode"])]
+)
+data class EpisodeMediaTrackEntity(
+    val episodeId: String,
+    val languageCode: String,
+    val trackType: String,
+    val streamUrl: String,
+    val mimeType: String,
+    val label: String,
+    val isDefault: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class EpisodeMediaTrackCount(
+    val episodeId: String,
+    val trackCount: Int
+)

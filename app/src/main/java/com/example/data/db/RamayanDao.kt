@@ -110,4 +110,29 @@ interface RamayanDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProgress(entity: EpisodeProgressEntity)
+
+    // Streaming media tracks (video, multi-language audio voiceovers, subtitles)
+    @Query(
+        "SELECT * FROM episode_media_tracks WHERE episodeId = :episodeId " +
+            "ORDER BY trackType ASC, languageCode ASC"
+    )
+    fun observeMediaTracks(episodeId: String): Flow<List<EpisodeMediaTrackEntity>>
+
+    @Query(
+        "SELECT * FROM episode_media_tracks WHERE episodeId = :episodeId " +
+            "ORDER BY trackType ASC, languageCode ASC"
+    )
+    suspend fun getMediaTracksOnce(episodeId: String): List<EpisodeMediaTrackEntity>
+
+    @Query("SELECT episodeId, COUNT(*) AS trackCount FROM episode_media_tracks GROUP BY episodeId")
+    fun observeAllMediaTrackCounts(): Flow<List<EpisodeMediaTrackCount>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMediaTrack(entity: EpisodeMediaTrackEntity)
+
+    @Query(
+        "DELETE FROM episode_media_tracks " +
+            "WHERE episodeId = :episodeId AND languageCode = :languageCode AND trackType = :trackType"
+    )
+    suspend fun deleteMediaTrack(episodeId: String, languageCode: String, trackType: String)
 }

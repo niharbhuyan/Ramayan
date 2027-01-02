@@ -66,14 +66,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.Episode
+import com.example.data.EpisodeFilterMode
 import com.example.data.EpisodeProgress
 import com.example.data.IndianLanguage
 import com.example.data.Kanda
 import com.example.data.RamayanCatalog
+import com.example.localization.RamayanLocalizationModule
 import com.example.ui.components.AdBannerSlot
 import com.example.ui.components.BadgeTag
 import com.example.ui.components.EpicArtwork
 import com.example.ui.components.GoldenDivider
+import com.example.ui.components.IndicScriptQuickBar
 import com.example.ui.components.KandaBrowserSection
 import com.example.ui.components.LanguageSelectorPill
 import com.example.ui.components.RamayanLogoBadge
@@ -83,18 +86,23 @@ import com.example.ui.theme.DiyaGlow
 @Composable
 fun LibraryScreen(
     language: IndianLanguage,
+    languages: List<IndianLanguage>,
     kandas: List<Kanda>,
     episodes: List<Episode>,
     selectedKanda: Kanda?,
+    episodeFilterMode: EpisodeFilterMode,
     searchQuery: String,
     cachedIds: Set<String>,
+    mediaTrackCounts: Map<String, Int>,
     totalCachedCount: Int,
     progressMap: Map<String, EpisodeProgress>,
     lastEpisodeId: String,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
+    onSelectLanguage: (IndianLanguage) -> Unit,
     onSelectKanda: (Kanda?) -> Unit,
+    onSelectFilterMode: (EpisodeFilterMode) -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenEpisode: (Episode) -> Unit,
     onPlayAudio: (Episode) -> Unit,
@@ -103,6 +111,7 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val locStrings = remember(language.code) { RamayanLocalizationModule.strings(language.code) }
     val privacyPolicyUrl = stringResource(R.string.privacy_policy_url)
     val openPrivacyPolicy = {
         try {
@@ -245,14 +254,14 @@ fun LibraryScreen(
                         }
                         Text(
                             text = language.greeting,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.titleLarge, language.code),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Continue Ep. ${continueEpisode.number}: ${continueEpisode.title}",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${locStrings.continuePrefix} ${RamayanLocalizationModule.formatEpisodeHeading(continueEpisode.number, language.code)}: ${continueEpisode.title}",
+                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.bodySmall, language.code),
                             color = Color(0xFFEEDCC8),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -272,7 +281,11 @@ fun LibraryScreen(
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Read Episode", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = locStrings.readEpisode,
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                    maxLines = 1
+                                )
                             }
                             Surface(
                                 onClick = { onWatchTheater(continueEpisode) },
@@ -289,7 +302,12 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Rounded.Movie, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Text("Watch", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                    Text(
+                                        text = locStrings.watchTheater,
+                                        style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -340,11 +358,21 @@ fun LibraryScreen(
                 }
             }
 
+            // 10-Language Core Indic Quick Switch Strip
+            item {
+                IndicScriptQuickBar(
+                    languages = languages,
+                    selectedCode = language.code,
+                    onSelect = onSelectLanguage
+                )
+            }
+
             // Rich 7-Kanda Visual Browser with Imagery & Episode Counts
             item {
                 KandaBrowserSection(
                     kandas = kandas,
                     selectedKanda = selectedKanda,
+                    languageCode = language.code,
                     progressMap = progressMap,
                     onSelectKanda = onSelectKanda
                 )
@@ -417,16 +445,73 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${selectedKanda.sanskritName} · ${selectedKanda.englishTitle}",
-                            style = MaterialTheme.typography.headlineMedium,
+                            text = "${RamayanLocalizationModule.localizedKandaTitle(selectedKanda, language.code)} · ${selectedKanda.englishTitle}",
+                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.headlineMedium, language.code),
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = selectedKanda.subtitle,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            text = RamayanLocalizationModule.localizedKandaSubtitle(selectedKanda, language.code),
+                            style = RamayanLocalizationModule.adaptTextStyle(
+                                MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                language.code
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         GoldenDivider(modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+
+            // Episode Management Filter Bar (All / Bookmarked / Completed / Offline / With Streams)
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(EpisodeFilterMode.entries) { mode ->
+                        FilterChip(
+                            selected = episodeFilterMode == mode,
+                            onClick = { onSelectFilterMode(mode) },
+                            label = { Text(mode.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("episode_filter_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // Empty filtered state
+            if (episodes.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .padding(horizontal = 20.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "No matching episodes",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Try clearing your search or switching back to All episodes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -435,10 +520,12 @@ fun LibraryScreen(
             items(episodes, key = { it.id }) { episode ->
                 val isCached = cachedIds.contains(episode.id)
                 val progress = progressMap[episode.id]
+                val trackCount = mediaTrackCounts[episode.id] ?: 0
                 EpisodeCard(
                     episode = episode,
                     language = language,
                     isCached = isCached,
+                    trackCount = trackCount,
                     isBookmarked = progress?.isBookmarked == true,
                     isCompleted = progress?.isCompleted == true,
                     onClick = { onOpenEpisode(episode) },
@@ -505,6 +592,7 @@ private fun EpisodeCard(
     episode: Episode,
     language: IndianLanguage,
     isCached: Boolean,
+    trackCount: Int,
     isBookmarked: Boolean,
     isCompleted: Boolean,
     onClick: () -> Unit,
@@ -632,6 +720,13 @@ private fun EpisodeCard(
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         leadingSpark = !isCached
                     )
+                    if (trackCount > 0) {
+                        BadgeTag(
+                            label = "$trackCount stream${if (trackCount > 1) "s" else ""}",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -11,6 +11,14 @@ enum class AppTab(val label: String) {
     SCHOLAR("Scholar")
 }
 
+enum class EpisodeFilterMode(val label: String) {
+    ALL("All"),
+    BOOKMARKED("Bookmarked"),
+    COMPLETED("Completed"),
+    OFFLINE("Offline Saved"),
+    STREAMABLE("With Streams")
+}
+
 data class IndianLanguage(
     val code: String,
     val englishName: String,

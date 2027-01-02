@@ -3,6 +3,7 @@ package com.example.data
 import androidx.room.withTransaction
 import com.example.data.db.EpisodeEntity
 import com.example.data.db.EpisodeLocalizationEntity
+import com.example.data.db.EpisodeMediaTrackEntity
 import com.example.data.db.EpisodeProgressEntity
 import com.example.data.db.EpisodeSceneEntity
 import com.example.data.db.IndianLanguageEntity
@@ -244,6 +245,25 @@ class RamayanContentRepository(private val database: RamayanDatabase) {
                 lastReadAtMillis = System.currentTimeMillis()
             )
         )
+    }
+
+    fun observeMediaTracks(episodeId: String): Flow<List<EpisodeMediaTrackEntity>> =
+        dao.observeMediaTracks(episodeId)
+
+    suspend fun getMediaTracksOnce(episodeId: String): List<EpisodeMediaTrackEntity> =
+        dao.getMediaTracksOnce(episodeId)
+
+    fun observeMediaTrackCounts(): Flow<Map<String, Int>> =
+        dao.observeAllMediaTrackCounts().map { rows ->
+            rows.associate { it.episodeId to it.trackCount }
+        }
+
+    suspend fun saveMediaTrack(track: EpisodeMediaTrackEntity) {
+        dao.upsertMediaTrack(track)
+    }
+
+    suspend fun removeMediaTrack(episodeId: String, languageCode: String, trackType: String) {
+        dao.deleteMediaTrack(episodeId, languageCode, trackType)
     }
 
     private fun EpisodeEntity.toDomainEpisode(): Episode {

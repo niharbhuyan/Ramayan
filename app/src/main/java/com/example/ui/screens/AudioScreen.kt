@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,22 +65,33 @@ import com.example.data.AudioPlaybackState
 import com.example.data.Episode
 import com.example.data.IndianLanguage
 import com.example.data.RamayanCatalog
+import com.example.localization.RamayanLocalizationModule
+import com.example.media.MediaStreamState
+import com.example.media.StreamContentMode
 import com.example.ui.components.BadgeTag
 import com.example.ui.components.EpicArtwork
+import com.example.ui.components.IndicScriptQuickBar
 import com.example.ui.components.LanguageSelectorPill
 import com.example.ui.components.RamayanLogoBadge
 import com.example.ui.components.RamayanVideoWatermark
+import com.example.ui.components.formatStreamTime
 import kotlin.math.sin
 
 @Composable
 fun AudioScreen(
     language: IndianLanguage,
+    languages: List<IndianLanguage>,
     activeEpisode: Episode,
     audioState: AudioPlaybackState,
+    streamState: MediaStreamState,
     cachedIds: Set<String>,
+    mediaTrackCounts: Map<String, Int>,
     onOpenLanguagePicker: () -> Unit,
+    onSelectLanguage: (IndianLanguage) -> Unit,
+    onOpenTracksSheet: () -> Unit,
     onPlayEpisode: (Episode) -> Unit,
     onTogglePlayPause: () -> Unit,
+    onToggleStreamPlayPause: () -> Unit,
     onStop: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
@@ -86,9 +99,12 @@ fun AudioScreen(
     onToggleTanpura: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val nowPlayingEpisode = remember(audioState.currentEpisodeId, activeEpisode) {
-        RamayanCatalog.findEpisode(audioState.currentEpisodeId ?: activeEpisode.id)
+    val isAudioStreaming = streamState.mode == StreamContentMode.AUDIO_ONLY
+    val nowPlayingEpisode = remember(audioState.currentEpisodeId, streamState.episodeId, activeEpisode, isAudioStreaming) {
+        val id = if (isAudioStreaming) streamState.episodeId else audioState.currentEpisodeId
+        RamayanCatalog.findEpisode(id ?: activeEpisode.id)
     }
+    val locStrings = remember(language.code) { RamayanLocalizationModule.strings(language.code) }
 
     val speedOptions = listOf(0.8f, 1.0f, 1.2f, 1.4f)
 
@@ -130,6 +146,15 @@ fun AudioScreen(
                         onClick = onOpenLanguagePicker
                     )
                 }
+            }
+
+            item {
+                IndicScriptQuickBar(
+                    languages = languages,
+                    selectedCode = language.code,
+                    onSelect = onSelectLanguage,
+                    contentPadding = PaddingValues(horizontal = 0.dp)
+                )
             }
 
             // Now Playing Hero Card
@@ -199,7 +224,7 @@ fun AudioScreen(
                         ) {
                             // Animated waveform visualizer
                             AudioWaveformBar(
-                                isPlaying = audioState.isPlaying || audioState.isTanpuraOn,
+                                isPlaying = audioState.isPlaying || streamState.isPlaying || audioState.isTanpuraOn,
                                 activeColor = MaterialTheme.colorScheme.primary,
                                 inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 modifier = Modifier
@@ -207,17 +232,23 @@ fun AudioScreen(
                                     .height(42.dp)
                             )
 
-                            if (audioState.currentParagraphText.isNotBlank()) {
+                            if (isAudioStreaming) {
+                                Text(
+                                    text = "Streaming Voiceover Track · ${language.nativeName} · ${formatStreamTime(streamState.positionMs)} / ${formatStreamTime(streamState.durationMs)}",
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelSmall, language.code),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (audioState.currentParagraphText.isNotBlank()) {
                                 Text(
                                     text = audioState.currentParagraphText,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.bodyMedium, language.code),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
 
-                            if (audioState.totalParagraphs > 0) {
+                            if (!isAudioStreaming && audioState.totalParagraphs > 0) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     LinearProgressIndicator(
                                         progress = {
@@ -235,7 +266,7 @@ fun AudioScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            } else if (audioState.ttsStatusMessage.isNotBlank()) {
+                            } else if (!isAudioStreaming && audioState.ttsStatusMessage.isNotBlank()) {
                                 Text(
                                     text = audioState.ttsStatusMessage,
                                     style = MaterialTheme.typography.labelSmall,
@@ -257,17 +288,18 @@ fun AudioScreen(
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Surface(
-                                    onClick = onTogglePlayPause,
+                                    onClick = if (isAudioStreaming) onToggleStreamPlayPause else onTogglePlayPause,
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .size(64.dp)
                                         .testTag("audio_play_pause_button")
                                 ) {
+                                    val isPlayingNow = if (isAudioStreaming) streamState.isPlaying else audioState.isPlaying
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (audioState.isPlaying) "Pause narration" else "Play narration",
+                                            imageVector = if (isPlayingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (isPlayingNow) "Pause narration" else "Play narration",
                                             tint = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.size(32.dp)
                                         )
@@ -306,6 +338,24 @@ fun AudioScreen(
                                             .testTag("audio_speed_${speed}")
                                     )
                                 }
+                            }
+
+                            FilledTonalButton(
+                                onClick = onOpenTracksSheet,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("audio_tracks_button")
+                            ) {
+                                Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                val attached = mediaTrackCounts[nowPlayingEpisode.id] ?: 0
+                                Text(
+                                    text = if (attached > 0) "${locStrings.tracksAndStreams} ($attached)"
+                                    else "${locStrings.tracksAndStreams} · ${language.nativeName}",
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

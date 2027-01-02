@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.EpisodeProgress
 import com.example.data.Kanda
 import com.example.data.RamayanCatalog
+import com.example.localization.RamayanLocalizationModule
 import com.example.ui.theme.DiyaGlow
 
 /**
@@ -47,6 +48,7 @@ import com.example.ui.theme.DiyaGlow
 fun KandaBrowserSection(
     kandas: List<Kanda>,
     selectedKanda: Kanda?,
+    languageCode: String = "en",
     progressMap: Map<String, EpisodeProgress>,
     onSelectKanda: (Kanda?) -> Unit,
     modifier: Modifier = Modifier
@@ -107,6 +109,7 @@ fun KandaBrowserSection(
 
                 KandaCard(
                     kanda = kanda,
+                    languageCode = languageCode,
                     isSelected = isSelected,
                     completedCount = completedInKanda,
                     onClick = {
@@ -121,6 +124,7 @@ fun KandaBrowserSection(
 @Composable
 private fun KandaCard(
     kanda: Kanda,
+    languageCode: String,
     isSelected: Boolean,
     completedCount: Int,
     onClick: () -> Unit
@@ -212,21 +216,21 @@ private fun KandaCard(
             ) {
                 Text(
                     text = kanda.sanskritName,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelMedium, "sa"),
                     color = Color(0xFFFFDC96),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = kanda.englishTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = RamayanLocalizationModule.localizedKandaTitle(kanda, languageCode),
+                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.titleMedium, languageCode),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = kanda.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    text = RamayanLocalizationModule.localizedKandaSubtitle(kanda, languageCode),
+                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelSmall, languageCode),
                     color = Color(0xFFE6D4C0),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

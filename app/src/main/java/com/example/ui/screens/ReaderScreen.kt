@@ -66,11 +66,18 @@ import com.example.data.AudioPlaybackState
 import com.example.data.Episode
 import com.example.data.EpisodeProgress
 import com.example.data.IndianLanguage
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.data.TextStreamState
+import com.example.localization.IndicRamayanContent
+import com.example.localization.RamayanLocalizationModule
+import com.example.media.EpisodeMediaManifest
+import com.example.media.MediaStreamState
 import com.example.ui.components.BadgeTag
 import com.example.ui.components.EpicArtwork
+import com.example.ui.components.EpisodeMediaPlayerCard
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GoldenDivider
+import com.example.ui.components.IndicScriptQuickBar
 import com.example.ui.components.LanguageSelectorPill
 import com.example.ui.components.RamayanVideoWatermark
 
@@ -78,25 +85,43 @@ import com.example.ui.components.RamayanVideoWatermark
 fun ReaderScreen(
     episode: Episode,
     language: IndianLanguage,
+    languages: List<IndianLanguage>,
     readerState: TextStreamState,
     modelUsed: String,
     fontScale: Float,
     progress: EpisodeProgress?,
     audioState: AudioPlaybackState,
+    streamingPlayer: ExoPlayer,
+    streamState: MediaStreamState,
+    mediaManifest: EpisodeMediaManifest,
     isDarkTheme: Boolean = false,
     onBack: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
+    onSelectLanguage: (IndianLanguage) -> Unit,
+    onOpenTracksSheet: () -> Unit,
     onGenerateEpisode: () -> Unit,
     onFontScaleDelta: (Float) -> Unit,
     onToggleBookmark: () -> Unit,
     onToggleCompleted: () -> Unit,
     onListen: () -> Unit,
+    onToggleAudioPlayPause: () -> Unit,
+    onSkipPrevParagraph: () -> Unit,
+    onSkipNextParagraph: () -> Unit,
+    onToggleTanpura: () -> Unit,
+    onCycleSpeed: () -> Unit,
     onStopAudio: () -> Unit,
+    onPlayVideoStream: () -> Unit,
+    onToggleStreamPlayPause: () -> Unit,
+    onSeekStream: (Long) -> Unit,
     onWatchTheater: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val locStrings = remember(language.code) { RamayanLocalizationModule.strings(language.code) }
+    val localizedExcerpt = remember(language.code, episode.kanda) {
+        IndicRamayanContent.excerpt(language.code, episode.kanda)
+    }
 
     val isSpeakingThis = audioState.isPlaying && audioState.currentEpisodeId == episode.id
     val displayParagraphs = remember(readerState) {
@@ -174,6 +199,14 @@ fun ReaderScreen(
                     }
                 }
 
+                // One-tap 10 Indic script quick switcher
+                IndicScriptQuickBar(
+                    languages = languages,
+                    selectedCode = language.code,
+                    onSelect = onSelectLanguage,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)
+                )
+
                 // Scrollable Content
                 LazyColumn(
                     modifier = Modifier
@@ -216,8 +249,8 @@ fun ReaderScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "${episode.kanda.englishTitle.uppercase()} · EPISODE ${episode.number}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "${RamayanLocalizationModule.localizedKandaTitle(episode.kanda, language.code)} · ${RamayanLocalizationModule.formatEpisodeHeading(episode.number, language.code)}",
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelSmall, language.code),
                                     color = Color(0xFFFFE3A3)
                                 )
                                 Text(
@@ -229,11 +262,35 @@ fun ReaderScreen(
                                 )
                                 Text(
                                     text = episode.sanskritTitle,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.bodySmall, "sa"),
                                     color = Color(0xFFEDD9C2)
                                 )
                             }
                         }
+                    }
+
+                    // Integrated Per-Episode Audio & Video Media Player
+                    item {
+                        EpisodeMediaPlayerCard(
+                            episode = episode,
+                            language = language,
+                            audioState = audioState,
+                            streamingPlayer = streamingPlayer,
+                            streamState = streamState,
+                            manifest = mediaManifest,
+                            onPlayAudio = onListen,
+                            onToggleAudioPlayPause = onToggleAudioPlayPause,
+                            onStopAudio = onStopAudio,
+                            onSkipPrevParagraph = onSkipPrevParagraph,
+                            onSkipNextParagraph = onSkipNextParagraph,
+                            onToggleTanpura = onToggleTanpura,
+                            onCycleSpeed = onCycleSpeed,
+                            onPlayVideoStream = onPlayVideoStream,
+                            onToggleStreamPlayPause = onToggleStreamPlayPause,
+                            onSeekStream = onSeekStream,
+                            onOpenTheater = onWatchTheater,
+                            onOpenTracksSheet = onOpenTracksSheet
+                        )
                     }
 
                     // Shloka Callout
@@ -321,21 +378,51 @@ fun ReaderScreen(
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
-                                            text = "Episode Overview",
-                                            style = MaterialTheme.typography.titleMedium,
+                                            text = locStrings.episodeOverview,
+                                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.titleMedium, language.code),
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            text = episode.summary,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = (16f * fontScale).sp,
-                                                lineHeight = (26f * fontScale).sp
+                                            text = localizedExcerpt.invocation,
+                                            style = RamayanLocalizationModule.adaptTextStyle(
+                                                MaterialTheme.typography.titleMedium.copy(
+                                                    fontStyle = FontStyle.Italic,
+                                                    fontSize = (16f * fontScale).sp
+                                                ),
+                                                language.code
+                                            ),
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Text(
+                                            text = localizedExcerpt.narrativePreview,
+                                            style = RamayanLocalizationModule.adaptTextStyle(
+                                                MaterialTheme.typography.bodyLarge.copy(
+                                                    fontSize = (16f * fontScale).sp
+                                                ),
+                                                language.code
                                             ),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "Key Characters: ${episode.keyCharacters.joinToString(", ")}",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            text = "${locStrings.dharmaReflection}: ${localizedExcerpt.dharmaLine}",
+                                            style = RamayanLocalizationModule.adaptTextStyle(
+                                                MaterialTheme.typography.bodyMedium.copy(fontSize = (14f * fontScale).sp),
+                                                language.code
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        GoldenDivider()
+                                        Text(
+                                            text = episode.summary,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = (14.5f * fontScale).sp,
+                                                lineHeight = (22f * fontScale).sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "${locStrings.keyCharacters}: ${episode.keyCharacters.joinToString(", ")}",
+                                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.bodySmall, language.code),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Button(
@@ -347,7 +434,10 @@ fun ReaderScreen(
                                         ) {
                                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
-                                            Text("Write Full Episode in ${language.nativeName}")
+                                            Text(
+                                                text = "${locStrings.writeFullEpisode} (${language.nativeName})",
+                                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code)
+                                            )
                                         }
                                     }
                                 }
@@ -434,9 +524,11 @@ fun ReaderScreen(
                                     ) {
                                         Text(
                                             text = paragraph,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = (16f * fontScale).sp,
-                                                lineHeight = (27f * fontScale).sp
+                                            style = RamayanLocalizationModule.adaptTextStyle(
+                                                MaterialTheme.typography.bodyLarge.copy(
+                                                    fontSize = (16f * fontScale).sp
+                                                ),
+                                                language.code
                                             ),
                                             color = MaterialTheme.colorScheme.onBackground,
                                             modifier = Modifier.padding(
@@ -547,7 +639,12 @@ fun ReaderScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isSpeakingThis) "Stop Audio" else "Listen (${language.nativeName})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = if (isSpeakingThis) locStrings.stopAudio else "${locStrings.listenAudio} (${language.nativeName})",
+                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         FilledTonalButton(
                             onClick = onWatchTheater,
@@ -558,7 +655,11 @@ fun ReaderScreen(
                         ) {
                             Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Watch Theater", maxLines = 1)
+                            Text(
+                                text = locStrings.watchTheater,
+                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                maxLines = 1
+                            )
                         }
                     }
                 }

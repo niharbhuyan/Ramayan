@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Image
@@ -55,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,12 +88,19 @@ import com.example.data.IndianLanguage
 import com.example.data.RamayanCatalog
 import com.example.data.SceneCue
 import com.example.data.StoryboardGenState
+import androidx.media3.exoplayer.ExoPlayer
+import com.example.localization.RamayanLocalizationModule
+import com.example.media.EpisodeMediaManifest
+import com.example.media.MediaStreamState
+import com.example.media.StreamContentMode
 import com.example.ui.components.BadgeTag
 import com.example.ui.components.EpicArtwork
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.ExoVideoPlayerSurface
 import com.example.ui.components.LanguageSelectorPill
 import com.example.ui.components.RamayanLogoBadge
 import com.example.ui.components.RamayanVideoWatermark
+import com.example.ui.components.formatStreamTime
 import com.example.ui.theme.DiyaGlow
 import kotlinx.coroutines.delay
 
@@ -104,28 +113,38 @@ fun TheaterScreen(
     sceneBitmaps: Map<String, Bitmap>,
     imageGenState: ImageGenState,
     audioState: AudioPlaybackState,
+    streamingPlayer: ExoPlayer,
+    streamState: MediaStreamState,
+    mediaManifest: EpisodeMediaManifest,
     onOpenLanguagePicker: () -> Unit,
+    onOpenTracksSheet: () -> Unit,
     onSelectEpisode: (Episode) -> Unit,
     onGenerateStoryboard: () -> Unit,
     onGenerateSceneImage: (SceneCue, ArtAspectRatio, ArtResolution) -> Unit,
     onSpeakScene: (String) -> Unit,
     onStopAudio: () -> Unit,
     onToggleTanpura: () -> Unit,
+    onToggleStreamPlayPause: () -> Unit,
+    onSeekStream: (Long) -> Unit,
+    onRetryStream: () -> Unit,
+    onSetStreamSubtitles: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safeScenes = if (scenes.isNotEmpty()) scenes else episode.defaultScenes
+    val locStrings = remember(language.code) { RamayanLocalizationModule.strings(language.code) }
     var currentSceneIndex by remember(episode.id, safeScenes.size) { mutableIntStateOf(0) }
     var isPlayingTheater by remember(episode.id) { mutableStateOf(false) }
     var showSubtitles by remember { mutableStateOf(true) }
     var selectedAspect by remember { mutableStateOf(ArtAspectRatio.LANDSCAPE_16_9) }
     var selectedResolution by remember { mutableStateOf(ArtResolution.SIZE_4K) }
 
+    val isVideoStreaming = streamState.mode == StreamContentMode.VIDEO && streamState.episodeId == episode.id
     val activeScene = safeScenes.getOrElse(currentSceneIndex) { safeScenes.first() }
     val activeBitmap = sceneBitmaps["${episode.id}_s${activeScene.sceneNumber}"]
 
-    // Auto-advance scenes smoothly while theater playback is active
-    LaunchedEffect(isPlayingTheater, currentSceneIndex, safeScenes) {
-        if (isPlayingTheater) {
+    // Auto-advance scenes smoothly while storyboard theater playback is active
+    LaunchedEffect(isPlayingTheater, isVideoStreaming, currentSceneIndex, safeScenes) {
+        if (isPlayingTheater && !isVideoStreaming) {
             onSpeakScene(activeScene.narration)
             delay(activeScene.durationSeconds * 1000L)
             if (currentSceneIndex < safeScenes.lastIndex) {
@@ -219,33 +238,42 @@ fun TheaterScreen(
                         .testTag("theater_video_viewport")
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        AnimatedContent(
-                            targetState = activeScene.sceneNumber to activeBitmap,
-                            transitionSpec = { fadeIn(tween(650)) togetherWith fadeOut(tween(650)) },
-                            label = "scene_transition"
-                        ) { (_, bmp) ->
-                            val motionModifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    if (isPlayingTheater) {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationX = panX
+                        if (isVideoStreaming) {
+                            ExoVideoPlayerSurface(
+                                player = streamingPlayer,
+                                streamState = streamState,
+                                onRetry = onRetryStream,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = activeScene.sceneNumber to activeBitmap,
+                                transitionSpec = { fadeIn(tween(650)) togetherWith fadeOut(tween(650)) },
+                                label = "scene_transition"
+                            ) { (_, bmp) ->
+                                val motionModifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (isPlayingTheater) {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            translationX = panX
+                                        }
                                     }
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = activeScene.heading,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = motionModifier
+                                    )
+                                } else {
+                                    EpicArtwork(
+                                        drawableRes = episode.artworkRes,
+                                        contentDescription = activeScene.heading,
+                                        modifier = motionModifier
+                                    )
                                 }
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = activeScene.heading,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = motionModifier
-                                )
-                            } else {
-                                EpicArtwork(
-                                    drawableRes = episode.artworkRes,
-                                    contentDescription = activeScene.heading,
-                                    modifier = motionModifier
-                                )
                             }
                         }
 
@@ -284,7 +312,11 @@ fun TheaterScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             BadgeTag(
-                                label = "EP ${episode.number} · SCENE ${activeScene.sceneNumber}/${safeScenes.size}",
+                                label = if (isVideoStreaming) {
+                                    "EP ${episode.number} · ${if (streamState.usingSidecarVoiceover) "MERGED VOICEOVER" else "ADAPTIVE STREAM"}"
+                                } else {
+                                    "EP ${episode.number} · SCENE ${activeScene.sceneNumber}/${safeScenes.size}"
+                                },
                                 containerColor = Color(0xB3160A04),
                                 contentColor = Color(0xFFFFE5B4)
                             )
@@ -293,12 +325,18 @@ fun TheaterScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 BadgeTag(
-                                    label = if (activeBitmap != null) "${selectedResolution.label} AI Frame" else "4K UHD Theater",
-                                    containerColor = if (activeBitmap != null) Color(0xCCE68A2E) else Color(0x99341B0A),
-                                    contentColor = if (activeBitmap != null) Color(0xFF1E0D02) else Color(0xFFFFE5B4),
+                                    label = when {
+                                        isVideoStreaming -> "${language.nativeName} Track"
+                                        activeBitmap != null -> "${selectedResolution.label} AI Frame"
+                                        else -> "4K UHD Theater"
+                                    },
+                                    containerColor = if (isVideoStreaming || activeBitmap != null) Color(0xCCE68A2E) else Color(0x99341B0A),
+                                    contentColor = if (isVideoStreaming || activeBitmap != null) Color(0xFF1E0D02) else Color(0xFFFFE5B4),
                                     leadingSpark = true
                                 )
-                                RamayanVideoWatermark()
+                                if (!isVideoStreaming) {
+                                    RamayanVideoWatermark()
+                                }
                             }
                         }
 
@@ -348,68 +386,140 @@ fun TheaterScreen(
                 }
             }
 
-            // Player Transport Controls
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { showSubtitles = !showSubtitles },
-                        modifier = Modifier.testTag("theater_subtitle_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ClosedCaption,
-                            contentDescription = "Toggle subtitles",
-                            tint = if (showSubtitles) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            // Multi-Track Stream Seek Slider (shown when real Media3 stream is active)
+            if (isVideoStreaming && streamState.durationMs > 0L) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Slider(
+                            value = streamState.positionMs.toFloat().coerceIn(0f, streamState.durationMs.toFloat()),
+                            onValueChange = { onSeekStream(it.toLong()) },
+                            valueRange = 0f..streamState.durationMs.toFloat(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("theater_stream_seek_slider")
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (currentSceneIndex > 0) currentSceneIndex--
-                        },
-                        modifier = Modifier.testTag("theater_prev_scene")
-                    ) {
-                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous scene", modifier = Modifier.size(30.dp))
-                    }
-                    Surface(
-                        onClick = {
-                            val nextPlay = !isPlayingTheater
-                            isPlayingTheater = nextPlay
-                            if (!nextPlay) onStopAudio()
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .size(58.dp)
-                            .testTag("theater_play_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPlayingTheater) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlayingTheater) "Pause Theater" else "Play Theater",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(30.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = formatStreamTime(streamState.positionMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatStreamTime(streamState.durationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            if (currentSceneIndex < safeScenes.lastIndex) currentSceneIndex++
-                        },
-                        modifier = Modifier.testTag("theater_next_scene")
+                }
+            }
+
+            // Player Transport Controls
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next scene", modifier = Modifier.size(30.dp))
+                        IconButton(
+                            onClick = {
+                                showSubtitles = !showSubtitles
+                                if (isVideoStreaming) onSetStreamSubtitles(showSubtitles)
+                            },
+                            modifier = Modifier.testTag("theater_subtitle_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ClosedCaption,
+                                contentDescription = locStrings.subtitles,
+                                tint = if (showSubtitles) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (isVideoStreaming) {
+                                    onSeekStream((streamState.positionMs - 10_000L).coerceAtLeast(0L))
+                                } else if (currentSceneIndex > 0) {
+                                    currentSceneIndex--
+                                }
+                            },
+                            modifier = Modifier.testTag("theater_prev_scene")
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(30.dp))
+                        }
+                        Surface(
+                            onClick = {
+                                if (isVideoStreaming) {
+                                    onToggleStreamPlayPause()
+                                } else {
+                                    val nextPlay = !isPlayingTheater
+                                    isPlayingTheater = nextPlay
+                                    if (!nextPlay) onStopAudio()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(58.dp)
+                                .testTag("theater_play_button")
+                        ) {
+                            val playingNow = if (isVideoStreaming) streamState.isPlaying else isPlayingTheater
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (playingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playingNow) "Pause Theater" else "Play Theater",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (isVideoStreaming) {
+                                    onSeekStream((streamState.positionMs + 10_000L).coerceAtMost(streamState.durationMs.coerceAtLeast(0L)))
+                                } else if (currentSceneIndex < safeScenes.lastIndex) {
+                                    currentSceneIndex++
+                                }
+                            },
+                            modifier = Modifier.testTag("theater_next_scene")
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Next", modifier = Modifier.size(30.dp))
+                        }
+                        IconButton(
+                            onClick = onToggleTanpura,
+                            modifier = Modifier.testTag("theater_tanpura_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = "Toggle ambient Tanpura soundtrack",
+                                tint = if (audioState.isTanpuraOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onToggleTanpura,
-                        modifier = Modifier.testTag("theater_tanpura_toggle")
+
+                    // Active Multi-Language Audio Track & Stream Switcher Pill
+                    FilledTonalButton(
+                        onClick = onOpenTracksSheet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("theater_tracks_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "Toggle ambient Tanpura soundtrack",
-                            tint = if (audioState.isTanpuraOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        val trackSummary = if (mediaManifest.hasRemoteVideo || mediaManifest.hasAnyRemoteAudio) {
+                            "${locStrings.tracksAndStreams} · ${language.nativeName} (${mediaManifest.totalTrackCount} attached)"
+                        } else {
+                            "${locStrings.tracksAndStreams} · ${locStrings.audioTrack}: ${language.nativeName}"
+                        }
+                        Text(
+                            text = trackSummary,
+                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

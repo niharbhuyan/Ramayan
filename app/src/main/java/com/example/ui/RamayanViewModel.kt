@@ -8,12 +8,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audio.NarrationEngine
+import com.example.media.EmbeddedTrackOption
+import com.example.media.EpisodeMediaManifest
+import com.example.media.MediaStreamState
+import com.example.media.MediaTrackKind
+import com.example.media.MediaTrackRecord
+import com.example.media.RamayanStreamingEngine
+import com.example.media.StreamContentMode
+import com.example.media.StreamUrlValidator
 import com.example.data.AnalysisState
 import com.example.data.AppTab
 import com.example.data.ArtAspectRatio
 import com.example.data.ArtResolution
 import com.example.data.AudioPlaybackState
 import com.example.data.Episode
+import com.example.data.EpisodeFilterMode
 import com.example.data.EpisodeProgress
 import com.example.data.ImageGenState
 import com.example.data.IndianLanguage
@@ -55,6 +64,7 @@ class RamayanViewModel(
     private val prefsRepo = PreferencesRepository(application)
     private val aiRepo = RamayanAiRepository()
     private val narrationEngine = NarrationEngine(application)
+    val streamingEngine = RamayanStreamingEngine(application)
 
     private val _selectedTab = MutableStateFlow(AppTab.EPICS)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -65,10 +75,14 @@ class RamayanViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _episodeFilterMode = MutableStateFlow(EpisodeFilterMode.ALL)
+    val episodeFilterMode: StateFlow<EpisodeFilterMode> = _episodeFilterMode.asStateFlow()
+
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
     val audioState: StateFlow<AudioPlaybackState> = narrationEngine.state
+    val streamState: StateFlow<MediaStreamState> = streamingEngine.state
 
     // Reactive Room-backed catalog streams
     val languages: StateFlow<List<IndianLanguage>> = contentRepo.observeLanguages()
@@ -99,6 +113,25 @@ class RamayanViewModel(
     val progressMap: StateFlow<Map<String, EpisodeProgress>> = contentRepo.observeProgressMap()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    val mediaTrackCounts: StateFlow<Map<String, Int>> = contentRepo.observeMediaTrackCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val managedEpisodes: StateFlow<List<Episode>> = combine(
+        filteredEpisodes,
+        _episodeFilterMode,
+        progressMap,
+        cachedEpisodeIds,
+        mediaTrackCounts
+    ) { episodes, mode, progress, cached, trackCounts ->
+        when (mode) {
+            EpisodeFilterMode.ALL -> episodes
+            EpisodeFilterMode.BOOKMARKED -> episodes.filter { progress[it.id]?.isBookmarked == true }
+            EpisodeFilterMode.COMPLETED -> episodes.filter { progress[it.id]?.isCompleted == true }
+            EpisodeFilterMode.OFFLINE -> episodes.filter { cached.contains(it.id) }
+            EpisodeFilterMode.STREAMABLE -> episodes.filter { (trackCounts[it.id] ?: 0) > 0 }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RamayanCatalog.episodes)
+
     private val _activeEpisodeId = MutableStateFlow("ep_01")
     val activeEpisodeId: StateFlow<String> = _activeEpisodeId.asStateFlow()
 
@@ -110,6 +143,17 @@ class RamayanViewModel(
 
     private val _showAudioSheet = MutableStateFlow(false)
     val showAudioSheet: StateFlow<Boolean> = _showAudioSheet.asStateFlow()
+
+    private val _showMediaTracksSheet = MutableStateFlow(false)
+    val showMediaTracksSheet: StateFlow<Boolean> = _showMediaTracksSheet.asStateFlow()
+
+    val activeMediaManifest: StateFlow<EpisodeMediaManifest> = _activeEpisodeId
+        .flatMapLatest { epId ->
+            contentRepo.observeMediaTracks(epId).map { rows ->
+                EpisodeMediaManifest.fromEntities(epId, rows)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EpisodeMediaManifest("ep_01"))
 
     private val _readerState = MutableStateFlow<TextStreamState>(TextStreamState.Idle)
     val readerState: StateFlow<TextStreamState> = _readerState.asStateFlow()
@@ -193,6 +237,17 @@ class RamayanViewModel(
         _searchQuery.value = query
     }
 
+    fun selectEpisodeFilterMode(mode: EpisodeFilterMode) {
+        _episodeFilterMode.value = mode
+    }
+
+    fun cycleSpeechRate() {
+        val speeds = listOf(0.8f, 1.0f, 1.2f, 1.4f)
+        val current = narrationEngine.state.value.speechRate
+        val nextIdx = (speeds.indexOfFirst { kotlin.math.abs(it - current) < 0.05f } + 1) % speeds.size
+        setSpeechRate(speeds[nextIdx])
+    }
+
     fun openLanguagePicker() {
         _showLanguagePicker.value = true
     }
@@ -205,6 +260,31 @@ class RamayanViewModel(
         _showLanguagePicker.value = false
         viewModelScope.launch {
             prefsRepo.setLanguage(language.code)
+            // Update active ExoPlayer stream audio/subtitle tracks seamlessly
+            val st = streamingEngine.state.value
+            if (st.mode == StreamContentMode.VIDEO && st.episodeId == currentEpisode.id) {
+                val manifest = activeMediaManifest.value
+                val hasSidecarForNewLang = manifest.audioTracks.containsKey(language.code)
+                if (hasSidecarForNewLang || st.usingSidecarVoiceover) {
+                    streamingEngine.playEpisodeVideo(
+                        manifest = manifest,
+                        preferredLanguageCode = language.code,
+                        subtitlesEnabled = st.activeSubtitleLanguageCode != null,
+                        resumePositionMs = st.positionMs,
+                        autoPlay = st.isPlaying
+                    )
+                } else {
+                    streamingEngine.applyLanguagePreferences(
+                        audioLangCode = language.code,
+                        subtitleLangCode = if (st.activeSubtitleLanguageCode != null) language.code else null
+                    )
+                }
+            } else if (st.mode == StreamContentMode.AUDIO_ONLY && st.episodeId == currentEpisode.id) {
+                val nextTrack = activeMediaManifest.value.audioTracks[language.code]
+                if (nextTrack != null) {
+                    streamingEngine.playEpisodeVoiceoverAudio(currentEpisode.id, nextTrack, autoPlay = st.isPlaying)
+                }
+            }
             if (_isReaderOpen.value) {
                 loadEpisodeContent(currentEpisode, language, forceRegenerate = false)
             }
@@ -251,6 +331,7 @@ class RamayanViewModel(
         _theaterImageState.value = ImageGenState.Idle
         _isReaderOpen.value = false
         _selectedTab.value = AppTab.THEATER
+        streamingEngine.stop()
         loadScenesForCurrentEpisode(episode)
     }
 
@@ -338,10 +419,20 @@ class RamayanViewModel(
         }
     }
 
-    // Audio controls
+    // Audio controls (prefers remote language voiceover stream if attached in Room, else live TTS)
     fun playEpisodeAudio(episode: Episode = currentEpisode) {
         viewModelScope.launch {
             val lang = currentLanguage
+            val tracks = contentRepo.getMediaTracksOnce(episode.id)
+            val manifest = EpisodeMediaManifest.fromEntities(episode.id, tracks)
+            val voiceoverTrack = manifest.audioForLanguage(lang.code)
+            if (voiceoverTrack != null && StreamUrlValidator.isValidHttpsUrl(voiceoverTrack.streamUrl)) {
+                narrationEngine.stop()
+                streamingEngine.playEpisodeVoiceoverAudio(episode.id, voiceoverTrack, autoPlay = true)
+                return@launch
+            }
+
+            streamingEngine.stop()
             val cached = contentRepo.getLocalization(episode.id, lang.code)
             val textToSpeak = when {
                 cached != null && cached.fullText.isNotBlank() -> cached.fullText
@@ -392,6 +483,9 @@ class RamayanViewModel(
 
     fun stopAudio() {
         narrationEngine.stop()
+        if (streamingEngine.state.value.mode == StreamContentMode.AUDIO_ONLY) {
+            streamingEngine.stop()
+        }
         _showAudioSheet.value = false
     }
     fun skipNextParagraph() = narrationEngine.skipNext()
@@ -401,7 +495,97 @@ class RamayanViewModel(
 
     fun setSpeechRate(rate: Float) {
         narrationEngine.setSpeechRate(rate)
+        streamingEngine.setPlaybackSpeed(rate)
         viewModelScope.launch { prefsRepo.setSpeechRate(rate) }
+    }
+
+    // Multi-track media streaming controls
+    fun openMediaTracksSheet() {
+        _showMediaTracksSheet.value = true
+    }
+
+    fun closeMediaTracksSheet() {
+        _showMediaTracksSheet.value = false
+    }
+
+    fun saveEpisodeMediaTrack(kind: MediaTrackKind, languageCode: String, rawUrl: String) {
+        val url = rawUrl.trim()
+        if (!StreamUrlValidator.isValidHttpsUrl(url)) return
+        val episodeId = currentEpisode.id
+        val mime = StreamUrlValidator.inferMimeType(url, kind)
+        val label = if (kind == MediaTrackKind.VIDEO) {
+            "Episode Video"
+        } else {
+            RamayanCatalog.findLanguage(languageCode).nativeName
+        }
+        viewModelScope.launch {
+            contentRepo.saveMediaTrack(
+                MediaTrackRecord(
+                    episodeId = episodeId,
+                    languageCode = languageCode,
+                    kind = kind,
+                    streamUrl = url,
+                    mimeType = mime,
+                    label = label,
+                    isDefault = languageCode == "hi" || languageCode == "en"
+                ).toEntity()
+            )
+        }
+    }
+
+    fun removeEpisodeMediaTrack(kind: MediaTrackKind, languageCode: String) {
+        val episodeId = currentEpisode.id
+        viewModelScope.launch {
+            contentRepo.removeMediaTrack(episodeId, languageCode, kind.storageKey)
+            if (kind == MediaTrackKind.VIDEO && streamingEngine.state.value.mode == StreamContentMode.VIDEO) {
+                streamingEngine.stop()
+            }
+        }
+    }
+
+    fun playEpisodeVideoStream(subtitlesEnabled: Boolean = true) {
+        viewModelScope.launch {
+            val episode = currentEpisode
+            val lang = currentLanguage
+            val tracks = contentRepo.getMediaTracksOnce(episode.id)
+            val manifest = EpisodeMediaManifest.fromEntities(episode.id, tracks)
+            if (!manifest.hasRemoteVideo) return@launch
+            narrationEngine.stop()
+            streamingEngine.playEpisodeVideo(
+                manifest = manifest,
+                preferredLanguageCode = lang.code,
+                subtitlesEnabled = subtitlesEnabled,
+                autoPlay = true
+            )
+            _showMediaTracksSheet.value = false
+        }
+    }
+
+    fun playEpisodeAudioStream() {
+        viewModelScope.launch {
+            val episode = currentEpisode
+            val lang = currentLanguage
+            val tracks = contentRepo.getMediaTracksOnce(episode.id)
+            val manifest = EpisodeMediaManifest.fromEntities(episode.id, tracks)
+            val audioTrack = manifest.audioForLanguage(lang.code) ?: return@launch
+            narrationEngine.stop()
+            streamingEngine.playEpisodeVoiceoverAudio(episode.id, audioTrack, autoPlay = true)
+            _showMediaTracksSheet.value = false
+        }
+    }
+
+    fun stopMediaStream() = streamingEngine.stop()
+    fun toggleMediaStreamPlayPause() = streamingEngine.togglePlayPause()
+    fun seekMediaStream(positionMs: Long) = streamingEngine.seekTo(positionMs)
+    fun selectEmbeddedAudioTrack(opt: EmbeddedTrackOption) = streamingEngine.selectEmbeddedTrack(opt, isAudio = true)
+    fun selectEmbeddedSubtitleTrack(opt: EmbeddedTrackOption) = streamingEngine.selectEmbeddedTrack(opt, isAudio = false)
+    fun disableStreamSubtitles() = streamingEngine.disableSubtitles()
+    fun setStreamSubtitlesEnabled(enabled: Boolean) {
+        if (enabled) {
+            streamingEngine.applyLanguagePreferences(currentLanguage.code, currentLanguage.code)
+        } else {
+            streamingEngine.disableSubtitles()
+        }
     }
 
     // Theater & Storyboard generation (persisted in Room!)
@@ -570,6 +754,7 @@ class RamayanViewModel(
 
     override fun onCleared() {
         narrationEngine.release()
+        streamingEngine.release()
         super.onCleared()
     }
 
