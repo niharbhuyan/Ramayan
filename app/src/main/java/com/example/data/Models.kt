@@ -136,6 +136,12 @@ data class GeneratedEpisodeRecord(
     val modelUsed: String = "gemini-4-hydrogen"
 )
 
+data class LocalizedEpisodeMetadata(
+    val localizedTitle: String,
+    val localizedSummary: String,
+    val dharmaReflection: String
+)
+
 data class EpisodeProgress(
     val episodeId: String,
     val isBookmarked: Boolean = false,

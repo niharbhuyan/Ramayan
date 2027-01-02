@@ -62,6 +62,21 @@ interface RamayanDao {
     )
     suspend fun getLocalization(episodeId: String, languageCode: String): EpisodeLocalizationEntity?
 
+    @Query(
+        "SELECT * FROM episode_localizations " +
+            "WHERE episodeId = :episodeId AND languageCode = :languageCode LIMIT 1"
+    )
+    fun observeLocalization(episodeId: String, languageCode: String): Flow<EpisodeLocalizationEntity?>
+
+    @Query(
+        "SELECT * FROM episode_localizations " +
+            "WHERE episodeId = :episodeId ORDER BY updatedAtMillis DESC LIMIT 1"
+    )
+    suspend fun getAnyLocalizationForEpisode(episodeId: String): EpisodeLocalizationEntity?
+
+    @Query("SELECT languageCode FROM episode_localizations WHERE episodeId = :episodeId")
+    fun observeTranslatedLanguagesForEpisode(episodeId: String): Flow<List<String>>
+
     @Query("SELECT episodeId FROM episode_localizations WHERE languageCode = :languageCode")
     fun observeLocalizedEpisodeIdsForLanguage(languageCode: String): Flow<List<String>>
 

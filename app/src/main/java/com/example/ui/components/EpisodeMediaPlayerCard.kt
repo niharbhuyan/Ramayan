@@ -233,12 +233,44 @@ fun EpisodeMediaPlayerCard(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(formatStreamTime(streamState.positionMs), style = MaterialTheme.typography.labelSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onSeekStream((streamState.positionMs - 10_000L).coerceAtLeast(0L)) }) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Rewind 10 seconds")
+                            }
+                            IconButton(
+                                onClick = onToggleStreamPlayPause,
+                                modifier = Modifier.testTag("inline_video_play_pause")
+                            ) {
+                                Icon(
+                                    imageVector = if (streamState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (streamState.isPlaying) "Pause video" else "Play video"
+                                )
+                            }
+                            IconButton(onClick = { onSeekStream((streamState.positionMs + 10_000L).coerceAtMost(streamState.durationMs.coerceAtLeast(0L))) }) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Forward 10 seconds")
+                            }
+                        }
                         Text(formatStreamTime(streamState.durationMs), style = MaterialTheme.typography.labelSmall)
                     }
                 }
+
+                // Synchronized Audio Track Status Indicator
+                val syncAudioLabel = when {
+                    streamState.usingSidecarVoiceover -> "${locStrings.audioTrack}: ${language.nativeName} (Synced Voiceover)"
+                    manifest.audioTracks.containsKey(language.code) -> "${locStrings.audioTrack}: ${language.nativeName} Ready"
+                    else -> "${locStrings.audioTrack}: ${language.nativeName} (Narration / Stream)"
+                }
+                Text(
+                    text = syncAudioLabel,
+                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelSmall, language.code),
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             } else {
                 // Audio Narration Compact Deck
                 val statusLine = when {

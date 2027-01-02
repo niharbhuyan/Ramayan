@@ -335,8 +335,8 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Epic Journey Progress",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = locStrings.epicProgress,
+                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.titleMedium, language.code),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
@@ -408,7 +408,13 @@ fun LibraryScreen(
                         FilterChip(
                             selected = selectedKanda == null,
                             onClick = { onSelectKanda(null) },
-                            label = { Text("All Kandas") },
+                            label = {
+                                Text(
+                                    text = locStrings.allKandas,
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                    maxLines = 1
+                                )
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -422,7 +428,13 @@ fun LibraryScreen(
                         FilterChip(
                             selected = selectedKanda == kanda,
                             onClick = { onSelectKanda(kanda) },
-                            label = { Text("${kanda.number}. ${kanda.englishTitle.removeSuffix(" Kanda")}") },
+                            label = {
+                                Text(
+                                    text = "${kanda.number}. ${RamayanLocalizationModule.localizedKandaTitle(kanda, language.code)}",
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                    maxLines = 1
+                                )
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -649,8 +661,8 @@ private fun EpisodeCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = episode.kanda.englishTitle.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
+                            text = RamayanLocalizationModule.localizedKandaTitle(episode.kanda, language.code),
+                            style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelSmall, language.code),
                             color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1
                         )
@@ -672,7 +684,7 @@ private fun EpisodeCard(
                     )
                     Text(
                         text = episode.sanskritTitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.bodySmall, "sa"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

@@ -8,6 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audio.NarrationEngine
+import com.example.data.db.EpisodeLocalizationEntity
+import com.example.localization.IndicRamayanContent
+import com.example.localization.RamayanTranslationEngine
+import com.example.localization.TranslationProgress
 import com.example.media.EmbeddedTrackOption
 import com.example.media.EpisodeMediaManifest
 import com.example.media.MediaStreamState
@@ -63,6 +67,7 @@ class RamayanViewModel(
 
     private val prefsRepo = PreferencesRepository(application)
     private val aiRepo = RamayanAiRepository()
+    private val translationEngine = RamayanTranslationEngine(contentRepo, aiRepo)
     private val narrationEngine = NarrationEngine(application)
     val streamingEngine = RamayanStreamingEngine(application)
 
@@ -155,11 +160,25 @@ class RamayanViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EpisodeMediaManifest("ep_01"))
 
+    val activeEpisodeTranslatedLanguages: StateFlow<Set<String>> = _activeEpisodeId
+        .flatMapLatest { epId -> contentRepo.observeTranslatedLanguagesForEpisode(epId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val activeEpisodeLocalization: StateFlow<EpisodeLocalizationEntity?> = combine(
+        _activeEpisodeId,
+        preferences.map { it.languageCode }
+    ) { epId, langCode -> epId to langCode }
+        .flatMapLatest { (epId, langCode) -> contentRepo.observeLocalization(epId, langCode) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     private val _readerState = MutableStateFlow<TextStreamState>(TextStreamState.Idle)
     val readerState: StateFlow<TextStreamState> = _readerState.asStateFlow()
 
     private val _activeModelUsed = MutableStateFlow("")
     val activeModelUsed: StateFlow<String> = _activeModelUsed.asStateFlow()
+
+    private val _translationSourceNote = MutableStateFlow<String?>(null)
+    val translationSourceNote: StateFlow<String?> = _translationSourceNote.asStateFlow()
 
     // Theater & Storyboard state
     private val _theaterScenes = MutableStateFlow<List<SceneCue>>(RamayanCatalog.episodes.first().defaultScenes)
@@ -256,8 +275,22 @@ class RamayanViewModel(
         _showLanguagePicker.value = false
     }
 
+    fun toggleAutoTranslateOnSwitch() {
+        val next = !preferences.value.autoTranslateOnSwitch
+        viewModelScope.launch {
+            prefsRepo.setAutoTranslateOnSwitch(next)
+        }
+    }
+
     fun selectLanguage(language: IndianLanguage) {
         _showLanguagePicker.value = false
+        val previousLanguage = currentLanguage
+        val activeDisplayText = when (val st = _readerState.value) {
+            is TextStreamState.Success -> st.text
+            is TextStreamState.Streaming -> st.text
+            else -> null
+        }
+
         viewModelScope.launch {
             prefsRepo.setLanguage(language.code)
             // Update active ExoPlayer stream audio/subtitle tracks seamlessly
@@ -286,7 +319,27 @@ class RamayanViewModel(
                 }
             }
             if (_isReaderOpen.value) {
-                loadEpisodeContent(currentEpisode, language, forceRegenerate = false)
+                val cachedTarget = contentRepo.getLocalization(currentEpisode.id, language.code)
+                if (cachedTarget != null && cachedTarget.fullText.isNotBlank()) {
+                    _activeModelUsed.value = cachedTarget.modelUsed
+                    _translationSourceNote.value = null
+                    _readerState.value = TextStreamState.Success(cachedTarget.fullText, fromCache = true)
+                } else if (preferences.value.autoTranslateOnSwitch &&
+                    previousLanguage.code != language.code &&
+                    (!activeDisplayText.isNullOrBlank() || contentRepo.getAnyLocalizationForEpisode(currentEpisode.id) != null)
+                ) {
+                    translateEpisodeToLanguage(
+                        episode = currentEpisode,
+                        targetLanguage = language,
+                        sourceLanguageOverride = previousLanguage,
+                        sourceTextOverride = activeDisplayText,
+                        forceRetranslate = false
+                    )
+                } else {
+                    _activeModelUsed.value = ""
+                    _translationSourceNote.value = null
+                    _readerState.value = TextStreamState.Idle
+                }
             }
             if (_selectedTab.value == AppTab.THEATER) {
                 _theaterScenes.value = contentRepo.getScenesForEpisode(currentEpisode, language.code)
@@ -365,14 +418,16 @@ class RamayanViewModel(
                 val cached = contentRepo.getLocalization(episode.id, language.code)
                 if (cached != null && cached.fullText.isNotBlank()) {
                     _activeModelUsed.value = cached.modelUsed
+                    _translationSourceNote.value = null
                     _readerState.value = TextStreamState.Success(cached.fullText, fromCache = true)
                     return@launch
                 }
             }
             if (forceRegenerate) {
-                generateFullEpisode(episode, language)
+                translateEpisodeToLanguage(episode, language, forceRetranslate = true)
             } else {
                 _activeModelUsed.value = ""
+                _translationSourceNote.value = null
                 _readerState.value = TextStreamState.Idle
             }
         }
@@ -382,38 +437,68 @@ class RamayanViewModel(
         episode: Episode = currentEpisode,
         language: IndianLanguage = currentLanguage
     ) {
+        val currentText = when (val st = _readerState.value) {
+            is TextStreamState.Success -> st.text
+            else -> null
+        }
+        translateEpisodeToLanguage(
+            episode = episode,
+            targetLanguage = language,
+            sourceTextOverride = currentText,
+            forceRetranslate = true
+        )
+    }
+
+    fun translateEpisodeToLanguage(
+        episode: Episode = currentEpisode,
+        targetLanguage: IndianLanguage = currentLanguage,
+        sourceLanguageOverride: IndianLanguage? = null,
+        sourceTextOverride: String? = null,
+        forceRetranslate: Boolean = false
+    ) {
         episodeStreamJob?.cancel()
         episodeStreamJob = viewModelScope.launch {
+            _translationSourceNote.value = null
             _readerState.value = TextStreamState.Loading
             try {
-                var finalText = ""
-                var usedModel = "gemini-4-hydrogen"
-                aiRepo.streamEpisode(episode, language).collect { (text, model) ->
-                    finalText = text
-                    usedModel = model
-                    _activeModelUsed.value = model
-                    _readerState.value = TextStreamState.Streaming(text)
-                }
-                if (finalText.isNotBlank()) {
-                    contentRepo.saveLocalization(
-                        episode = episode,
-                        languageCode = language.code,
-                        fullText = finalText,
-                        modelUsed = usedModel
-                    )
-                    _readerState.value = TextStreamState.Success(finalText, fromCache = false)
-                } else {
-                    _readerState.value = TextStreamState.Error("The model returned an empty episode. Please try again.")
+                translationEngine.resolveOrTranslateEpisode(
+                    episode = episode,
+                    targetLanguage = targetLanguage,
+                    activeLanguage = sourceLanguageOverride,
+                    activeTextOverride = sourceTextOverride,
+                    forceRetranslate = forceRetranslate
+                ).collect { progress ->
+                    when (progress) {
+                        is TranslationProgress.FromCache -> {
+                            _activeModelUsed.value = progress.localization.modelUsed
+                            _translationSourceNote.value = null
+                            _readerState.value = TextStreamState.Success(progress.localization.fullText, fromCache = true)
+                        }
+                        is TranslationProgress.Streaming -> {
+                            _activeModelUsed.value = progress.modelUsed
+                            _translationSourceNote.value = progress.sourceLanguage?.let {
+                                "Translated from ${it.nativeName}"
+                            }
+                            _readerState.value = TextStreamState.Streaming(progress.partialText)
+                        }
+                        is TranslationProgress.Completed -> {
+                            _activeModelUsed.value = progress.localization.modelUsed
+                            _translationSourceNote.value = progress.sourceLanguage?.let {
+                                "Translated from ${it.nativeName}"
+                            }
+                            _readerState.value = TextStreamState.Success(progress.localization.fullText, fromCache = false)
+                        }
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Episode generation timed out", e)
-                _readerState.value = TextStreamState.Error("Generation timed out. Tap Retry to continue.")
+                Log.e(TAG, "Episode translation timed out", e)
+                _readerState.value = TextStreamState.Error("Translation timed out. Tap Retry to continue.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Episode generation failed", e)
+                Log.e(TAG, "Episode translation failed", e)
                 _readerState.value = TextStreamState.Error(
-                    e.localizedMessage ?: "Unable to write episode right now. Check connection and try again."
+                    e.localizedMessage ?: "Unable to translate episode right now. Check connection and try again."
                 )
             }
         }
@@ -438,6 +523,16 @@ class RamayanViewModel(
                 cached != null && cached.fullText.isNotBlank() -> cached.fullText
                 _readerState.value is TextStreamState.Success && _activeEpisodeId.value == episode.id ->
                     (_readerState.value as TextStreamState.Success).text
+                lang.code != "en" -> {
+                    val localized = IndicRamayanContent.excerpt(lang.code, episode.kanda)
+                    buildString {
+                        append(localized.kandaIntro).append(". ")
+                        append(episode.openingShloka).append(". ")
+                        append(localized.invocation).append(". ")
+                        append(localized.narrativePreview).append(". ")
+                        append(localized.dharmaLine)
+                    }
+                }
                 else -> buildString {
                     append(episode.title).append(". ")
                     append(episode.openingShloka).append(". ")

@@ -279,7 +279,7 @@ fun MediaTrackSwitcherSheet(
 
             // Quick 10 Core Indic Language Tracks
             Text(
-                text = "${locStrings.audioTrack} & Script (10 Indian Languages + English)",
+                text = "${locStrings.audioTrack} & Script (Indic · Sanskrit · English)",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )

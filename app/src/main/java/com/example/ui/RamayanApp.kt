@@ -85,6 +85,9 @@ fun RamayanApp(viewModel: RamayanViewModel) {
     val streamState by viewModel.streamState.collectAsStateWithLifecycle()
     val activeMediaManifest by viewModel.activeMediaManifest.collectAsStateWithLifecycle()
     val mediaTrackCounts by viewModel.mediaTrackCounts.collectAsStateWithLifecycle()
+    val activeEpisodeLocalization by viewModel.activeEpisodeLocalization.collectAsStateWithLifecycle()
+    val translatedLanguages by viewModel.activeEpisodeTranslatedLanguages.collectAsStateWithLifecycle()
+    val translationSourceNote by viewModel.translationSourceNote.collectAsStateWithLifecycle()
 
     val theaterScenes by viewModel.theaterScenes.collectAsStateWithLifecycle()
     val storyboardState by viewModel.storyboardState.collectAsStateWithLifecycle()
@@ -121,11 +124,16 @@ fun RamayanApp(viewModel: RamayanViewModel) {
                     streamingPlayer = viewModel.streamingEngine.player,
                     streamState = streamState,
                     mediaManifest = activeMediaManifest,
+                    activeLocalization = activeEpisodeLocalization,
+                    translatedLanguages = translatedLanguages,
+                    autoTranslateOnSwitch = prefs.autoTranslateOnSwitch,
+                    translationSourceNote = translationSourceNote,
                     isDarkTheme = useDark,
                     onBack = { viewModel.closeReader() },
                     onOpenLanguagePicker = { viewModel.openLanguagePicker() },
                     onSelectLanguage = { viewModel.selectLanguage(it) },
                     onOpenTracksSheet = { viewModel.openMediaTracksSheet() },
+                    onToggleAutoTranslate = { viewModel.toggleAutoTranslateOnSwitch() },
                     onGenerateEpisode = { viewModel.generateFullEpisode(activeEpisode, language) },
                     onFontScaleDelta = { viewModel.adjustFontScale(it) },
                     onToggleBookmark = { viewModel.toggleBookmark(activeEpisode.id) },

@@ -128,6 +128,37 @@ class RamayanAiRepository {
         )
     }
 
+    private val metadataSchema = Schema.obj(
+        properties = mapOf(
+            "localizedTitle" to Schema.string(description = "Translated episode title in target language"),
+            "localizedSummary" to Schema.string(description = "2-3 sentence translated summary in target language"),
+            "dharmaReflection" to Schema.string(description = "Translated concise dharma reflection in target language")
+        )
+    )
+
+    private fun metadataConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = metadataSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryMetadataModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = metadataConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackMetadataModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = metadataConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
@@ -219,6 +250,100 @@ class RamayanAiRepository {
             modelUsed = "gemini-3.5-flash-lite"
             streamFallback(prompt, modelUsed).collect { emit(it) }
         }
+    }
+
+    /**
+     * Faithfully translates an existing Ramayan episode text from [sourceLanguage]
+     * into [targetLanguage] while preserving Valmiki's epic tone, original Sanskrit shloka,
+     * section structure, and clean native script rendering.
+     */
+    fun streamTranslateEpisode(
+        episode: Episode,
+        sourceText: String,
+        sourceLanguage: IndianLanguage,
+        targetLanguage: IndianLanguage
+    ): Flow<Pair<String, String>> = flow {
+        val prompt = """
+            Translate the following COMPLETE Ramayan Episode ${episode.number} ("${episode.title}", ${episode.kanda.englishTitle}) from ${sourceLanguage.englishName} into authentic, literary ${targetLanguage.englishName} (${targetLanguage.nativeName}, written in native ${targetLanguage.scriptName} script).
+
+            Rules:
+            - Translate every section, heading, narrative paragraph, character dialogue, dharma reflection, and audio/video note accurately into natural, poetic ${targetLanguage.englishName}.
+            - Preserve the sacred Sanskrit opening shloka verbatim (reference: ${episode.openingShloka}), accompanied by its clear meaning in ${targetLanguage.englishName}.
+            - Maintain the same clean paragraph breaks and plain section headings with colons.
+            - NEVER use markdown asterisks (** or *), hashtags (#), or code fences.
+
+            SOURCE EPISODE TEXT (${sourceLanguage.englishName}):
+            $sourceText
+        """.trimIndent()
+
+        var modelUsed = "gemini-4-hydrogen"
+        var emittedAny = false
+        try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                val builder = StringBuilder()
+                primaryStoryModel.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        emittedAny = true
+                        builder.append(delta)
+                        emit(builder.toString() to modelUsed)
+                    }
+                }
+            }
+            if (!emittedAny) {
+                Log.w(TAG, "Primary translation stream emitted no text; failing over to gemini-3.5-flash-lite")
+                modelUsed = "gemini-3.5-flash-lite"
+                streamFallback(prompt, modelUsed).collect { emit(it) }
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary translation stream timed out; failing over to gemini-3.5-flash-lite", e)
+            modelUsed = "gemini-3.5-flash-lite"
+            streamFallback(prompt, modelUsed).collect { emit(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            Log.w(TAG, "Primary translation stream hit transient error; failing over", e)
+            modelUsed = "gemini-3.5-flash-lite"
+            streamFallback(prompt, modelUsed).collect { emit(it) }
+        }
+    }
+
+    /**
+     * Translates an episode's title, summary, and dharma reflection into [targetLanguage]
+     * using structured JSON output.
+     */
+    suspend fun translateEpisodeMetadata(
+        episode: Episode,
+        targetLanguage: IndianLanguage
+    ): LocalizedEpisodeMetadata {
+        val prompt = """
+            Translate these Ramayan Episode ${episode.number} metadata fields into natural, reverent ${targetLanguage.englishName} (${targetLanguage.nativeName}, ${targetLanguage.scriptName} script).
+            Title: ${episode.title}
+            Summary: ${episode.summary}
+            Dharma Reflection: ${episode.dharmaLesson}
+        """.trimIndent()
+
+        val jsonText = runWithFallback(
+            primary = primaryMetadataModel,
+            fallback = fallbackMetadataModel
+        ) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString()
+        }
+        if (jsonText.isBlank()) {
+            return LocalizedEpisodeMetadata(episode.title, episode.summary, episode.dharmaLesson)
+        }
+        val obj = JSONObject(jsonText)
+        return LocalizedEpisodeMetadata(
+            localizedTitle = obj.optString("localizedTitle", episode.title).ifBlank { episode.title },
+            localizedSummary = obj.optString("localizedSummary", episode.summary).ifBlank { episode.summary },
+            dharmaReflection = obj.optString("dharmaReflection", episode.dharmaLesson).ifBlank { episode.dharmaLesson }
+        )
     }
 
     private fun streamFallback(prompt: String, modelName: String): Flow<Pair<String, String>> = flow {

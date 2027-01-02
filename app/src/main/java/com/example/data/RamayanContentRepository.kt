@@ -145,6 +145,15 @@ class RamayanContentRepository(private val database: RamayanDatabase) {
     suspend fun getLocalization(episodeId: String, languageCode: String): EpisodeLocalizationEntity? =
         dao.getLocalization(episodeId, languageCode)
 
+    fun observeLocalization(episodeId: String, languageCode: String): Flow<EpisodeLocalizationEntity?> =
+        dao.observeLocalization(episodeId, languageCode)
+
+    suspend fun getAnyLocalizationForEpisode(episodeId: String): EpisodeLocalizationEntity? =
+        dao.getAnyLocalizationForEpisode(episodeId)
+
+    fun observeTranslatedLanguagesForEpisode(episodeId: String): Flow<Set<String>> =
+        dao.observeTranslatedLanguagesForEpisode(episodeId).map { it.toSet() }
+
     suspend fun saveLocalization(
         episode: Episode,
         languageCode: String,

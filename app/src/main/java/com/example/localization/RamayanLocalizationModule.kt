@@ -49,21 +49,25 @@ data class LocalizedUiStrings(
     val chooseLanguage: String,
     val videoStream: String,
     val voiceoverNarration: String,
-    val offlineSaved: String
+    val offlineSaved: String,
+    val translateAction: String,
+    val autoTranslate: String
 )
 
 /**
  * Localization module providing script-aware typography, authentic UI strings,
- * and Kanda titles/subtitles across Hindi, Tamil, Telugu, Bengali, Gujarati,
- * Marathi, Kannada, Malayalam, Punjabi, Odia, and English.
+ * and Kanda titles/subtitles across Hindi, Sanskrit, Tamil, Telugu, Bengali,
+ * Marathi, Gujarati, Kannada, Malayalam, Punjabi, Odia, and English.
  */
 object RamayanLocalizationModule {
 
     val coreIndicCodes: List<String> = listOf(
-        "hi", "ta", "te", "bn", "gu", "mr", "kn", "ml", "pa", "or"
+        "hi", "sa", "ta", "te", "bn", "mr", "gu", "kn", "ml", "pa", "or"
     )
 
-    val quickSwitchCodes: List<String> = listOf("en", "hi", "sa", "ta", "te", "bn", "gu", "mr", "kn", "ml", "pa", "or")
+    val quickSwitchCodes: List<String> = listOf(
+        "hi", "sa", "ta", "te", "bn", "mr", "gu", "kn", "ml", "pa", "or", "en"
+    )
 
     private val scriptSpecs: Map<String, ScriptTypographySpec> = mapOf(
         "en" to ScriptTypographySpec("en", "English", "English", "Latin", 1.45f, false),
@@ -155,7 +159,9 @@ object RamayanLocalizationModule {
         chooseLanguage = "Choose Language",
         videoStream = "Video Stream",
         voiceoverNarration = "Voiceover Narration",
-        offlineSaved = "Saved offline"
+        offlineSaved = "Saved offline",
+        translateAction = "Translate",
+        autoTranslate = "Auto-Translate"
     )
 
     private val uiStringsByLang: Map<String, LocalizedUiStrings> = mapOf(
@@ -183,7 +189,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "भाषा चुनें",
             videoStream = "वीडियो स्ट्रीम",
             voiceoverNarration = "स्वर वर्णन",
-            offlineSaved = "ऑफ़लाइन सहेजा गया"
+            offlineSaved = "ऑफ़लाइन सहेजा गया",
+            translateAction = "अनुवाद करें",
+            autoTranslate = "स्वतः अनुवाद"
         ),
         "sa" to LocalizedUiStrings(
             readEpisode = "अध्यायं पठतु",
@@ -208,7 +216,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "भाषां चिनुत",
             videoStream = "दृश्यप्रवाहः",
             voiceoverNarration = "स्वरकथनम्",
-            offlineSaved = "स्थानीय संरक्षितम्"
+            offlineSaved = "स्थानीय संरक्षितम्",
+            translateAction = "अनुवादं कुरु",
+            autoTranslate = "स्वतः अनुवादः"
         ),
         "ta" to LocalizedUiStrings(
             readEpisode = "அத்தியாயம் படி",
@@ -233,7 +243,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "மொழி தேர்வு",
             videoStream = "காணொலி ஸ்ட்ரீம்",
             voiceoverNarration = "குரல் விவரிப்பு",
-            offlineSaved = "ஆஃப்லைனில் சேமிப்பு"
+            offlineSaved = "ஆஃப்லைனில் சேமிப்பு",
+            translateAction = "மொழிபெயர்",
+            autoTranslate = "தானியங்கி மொழிபெயர்ப்பு"
         ),
         "te" to LocalizedUiStrings(
             readEpisode = "అధ్యాయం చదవండి",
@@ -258,7 +270,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "భాష ఎంచుకోండి",
             videoStream = "వీడియో స్ట్రీమ్",
             voiceoverNarration = "స్వర వ్యాఖ్యానం",
-            offlineSaved = "ఆఫ్‌లైన్‌లో సేవ్"
+            offlineSaved = "ఆఫ్‌లైన్‌లో సేవ్",
+            translateAction = "అనువదించు",
+            autoTranslate = "స్వయంచాలక అనువాదం"
         ),
         "bn" to LocalizedUiStrings(
             readEpisode = "পর্ব পড়ুন",
@@ -283,7 +297,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "ভাষা নির্বাচন",
             videoStream = "ভিডিও স্ট্রিম",
             voiceoverNarration = "কণ্ঠ বর্ণনা",
-            offlineSaved = "অফলাইনে সংরক্ষিত"
+            offlineSaved = "অফলাইনে সংরক্ষিত",
+            translateAction = "অনুবাদ করুন",
+            autoTranslate = "স্বয়ংক্রিয় অনুবাদ"
         ),
         "gu" to LocalizedUiStrings(
             readEpisode = "અધ્યાય વાંચો",
@@ -308,7 +324,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "ભાષા પસંદ કરો",
             videoStream = "વિડિયો સ્ટ્રીમ",
             voiceoverNarration = "અવાજ વર્ણન",
-            offlineSaved = "ઓફલાઈન સાચવેલ"
+            offlineSaved = "ઓફલાઈન સાચવેલ",
+            translateAction = "અનુવાદ કરો",
+            autoTranslate = "ઓટો-અનુવાદ"
         ),
         "mr" to LocalizedUiStrings(
             readEpisode = "अध्याय वाचा",
@@ -333,7 +351,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "भाषा निवडा",
             videoStream = "व्हिडिओ स्ट्रीम",
             voiceoverNarration = "स्वर निवेदन",
-            offlineSaved = "ऑफलाइन जतन केले"
+            offlineSaved = "ऑफलाइन जतन केले",
+            translateAction = "भाषांतर करा",
+            autoTranslate = "स्वयं भाषांतर"
         ),
         "kn" to LocalizedUiStrings(
             readEpisode = "ಅಧ್ಯಾಯ ಓದಿ",
@@ -358,7 +378,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "ಭಾಷೆ ಆಯ್ಕೆಮಾಡಿ",
             videoStream = "ವೀಡಿಯೊ ಸ್ಟ್ರೀಮ್",
             voiceoverNarration = "ಧ್ವನಿ ನಿರೂಪಣೆ",
-            offlineSaved = "ಆಫ್‌ಲೈನ್ ಉಳಿಸಲಾಗಿದೆ"
+            offlineSaved = "ಆಫ್‌ಲೈನ್ ಉಳಿಸಲಾಗಿದೆ",
+            translateAction = "ಅನುವಾದಿಸಿ",
+            autoTranslate = "ಸ್ವಯಂ ಅನುವಾದ"
         ),
         "ml" to LocalizedUiStrings(
             readEpisode = "അധ്യായം വായിക്കുക",
@@ -383,7 +405,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "ഭാഷ തിരഞ്ഞെടുക്കുക",
             videoStream = "വീഡിയോ സ്ട്രീം",
             voiceoverNarration = "ശബ്ദ ആഖ്യാനം",
-            offlineSaved = "ഓഫ്‌ലൈൻ സംരക്ഷിച്ചു"
+            offlineSaved = "ഓഫ്‌ലൈൻ സംരക്ഷിച്ചു",
+            translateAction = "വിവർത്തനം ചെയ്യുക",
+            autoTranslate = "ഓട്ടോ വിവർത്തനം"
         ),
         "pa" to LocalizedUiStrings(
             readEpisode = "ਅਧਿਆਇ ਪੜ੍ਹੋ",
@@ -408,7 +432,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "ਭਾਸ਼ਾ ਚੁਣੋ",
             videoStream = "ਵੀਡੀਓ ਸਟ੍ਰੀਮ",
             voiceoverNarration = "ਆਵਾਜ਼ ਵਰਣਨ",
-            offlineSaved = "ਆਫ਼ਲਾਈਨ ਸੁਰੱਖਿਅਤ"
+            offlineSaved = "ਆਫ਼ਲਾਈਨ ਸੁਰੱਖਿਅਤ",
+            translateAction = "ਅਨੁਵਾਦ ਕਰੋ",
+            autoTranslate = "ਆਟੋ-ਅਨੁਵਾਦ"
         ),
         "or" to LocalizedUiStrings(
             readEpisode = "ଅଧ୍ୟାୟ ପଢ଼ନ୍ତୁ",
@@ -433,7 +459,9 @@ object RamayanLocalizationModule {
             chooseLanguage = "ଭାଷା ଚୟନ କରନ୍ତୁ",
             videoStream = "ଭିଡିଓ ଷ୍ଟ୍ରିମ୍",
             voiceoverNarration = "ସ୍ୱର ବର୍ଣ୍ଣନା",
-            offlineSaved = "ଅଫଲାଇନରେ ସଞ୍ଚିତ"
+            offlineSaved = "ଅଫଲାଇନରେ ସଞ୍ଚିତ",
+            translateAction = "ଅନୁବାଦ କରନ୍ତୁ",
+            autoTranslate = "ସ୍ୱୟଂ ଅନୁବାଦ"
         )
     )
 

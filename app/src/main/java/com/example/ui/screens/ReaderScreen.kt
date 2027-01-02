@@ -39,8 +39,10 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +68,7 @@ import com.example.data.AudioPlaybackState
 import com.example.data.Episode
 import com.example.data.EpisodeProgress
 import com.example.data.IndianLanguage
+import com.example.data.db.EpisodeLocalizationEntity
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.data.TextStreamState
 import com.example.localization.IndicRamayanContent
@@ -94,11 +97,16 @@ fun ReaderScreen(
     streamingPlayer: ExoPlayer,
     streamState: MediaStreamState,
     mediaManifest: EpisodeMediaManifest,
+    activeLocalization: EpisodeLocalizationEntity? = null,
+    translatedLanguages: Set<String> = emptySet(),
+    autoTranslateOnSwitch: Boolean = true,
+    translationSourceNote: String? = null,
     isDarkTheme: Boolean = false,
     onBack: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
     onSelectLanguage: (IndianLanguage) -> Unit,
     onOpenTracksSheet: () -> Unit,
+    onToggleAutoTranslate: () -> Unit = {},
     onGenerateEpisode: () -> Unit,
     onFontScaleDelta: (Float) -> Unit,
     onToggleBookmark: () -> Unit,
@@ -199,13 +207,80 @@ fun ReaderScreen(
                     }
                 }
 
-                // One-tap 10 Indic script quick switcher
+                val displayTitle = activeLocalization?.localizedTitle?.takeIf { it.isNotBlank() } ?: episode.title
+                val displaySummary = activeLocalization?.localizedSummary?.takeIf { it.isNotBlank() } ?: episode.summary
+                val displayDharma = activeLocalization?.dharmaReflection?.takeIf { it.isNotBlank() }
+                    ?: if (language.code != "en") localizedExcerpt.dharmaLine else episode.dharmaLesson
+
+                // One-tap Indic + Sanskrit script quick switcher (checkmarks show saved translations)
                 IndicScriptQuickBar(
                     languages = languages,
                     selectedCode = language.code,
                     onSelect = onSelectLanguage,
+                    translatedCodes = translatedLanguages,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)
                 )
+
+                // Multilingual Translation Engine Status & Auto-Translate Control Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = autoTranslateOnSwitch,
+                        onClick = onToggleAutoTranslate,
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = locStrings.autoTranslate,
+                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelMedium, language.code),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reader_auto_translate_chip")
+                    )
+
+                    if (!translatedLanguages.contains(language.code) && readerState !is TextStreamState.Loading && readerState !is TextStreamState.Streaming) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onGenerateEpisode,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = "${locStrings.translateAction} (${language.nativeName})",
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelMedium, language.code),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("reader_quick_translate_chip")
+                        )
+                    } else if (!translationSourceNote.isNullOrBlank()) {
+                        BadgeTag(
+                            label = translationSourceNote,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    } else if (translatedLanguages.contains(language.code)) {
+                        BadgeTag(
+                            label = "${locStrings.offlineSaved} · ${translatedLanguages.size} langs",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
 
                 // Scrollable Content
                 LazyColumn(
@@ -225,7 +300,7 @@ fun ReaderScreen(
                         ) {
                             EpicArtwork(
                                 drawableRes = episode.artworkRes,
-                                contentDescription = episode.title,
+                                contentDescription = displayTitle,
                                 modifier = Modifier.fillMaxSize()
                             )
                             Box(
@@ -254,8 +329,8 @@ fun ReaderScreen(
                                     color = Color(0xFFFFE3A3)
                                 )
                                 Text(
-                                    text = episode.title,
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    text = displayTitle,
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.headlineMedium, language.code),
                                     color = Color.White,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -307,9 +382,11 @@ fun ReaderScreen(
                             ) {
                                 Text(
                                     text = episode.openingShloka,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = (18f * fontScale).sp,
-                                        lineHeight = (27f * fontScale).sp
+                                    style = RamayanLocalizationModule.adaptTextStyle(
+                                        MaterialTheme.typography.titleLarge.copy(
+                                            fontSize = (18f * fontScale).sp
+                                        ),
+                                        "sa"
                                     ),
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
@@ -413,10 +490,12 @@ fun ReaderScreen(
                                         )
                                         GoldenDivider()
                                         Text(
-                                            text = episode.summary,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = (14.5f * fontScale).sp,
-                                                lineHeight = (22f * fontScale).sp
+                                            text = displaySummary,
+                                            style = RamayanLocalizationModule.adaptTextStyle(
+                                                MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = (14.5f * fontScale).sp
+                                                ),
+                                                if (activeLocalization != null) language.code else "en"
                                             ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -557,7 +636,11 @@ fun ReaderScreen(
                                         ) {
                                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Rewrite")
+                                            Text(
+                                                text = locStrings.rewrite,
+                                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                                maxLines = 1
+                                            )
                                         }
                                         FilledTonalButton(
                                             onClick = onToggleCompleted,
@@ -572,7 +655,11 @@ fun ReaderScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(Modifier.width(6.dp))
-                                            Text(if (progress?.isCompleted == true) "Completed" else "Mark Done")
+                                            Text(
+                                                text = if (progress?.isCompleted == true) locStrings.completed else locStrings.markDone,
+                                                style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelLarge, language.code),
+                                                maxLines = 1
+                                            )
                                         }
                                     }
                                 }
@@ -594,15 +681,18 @@ fun ReaderScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "DHARMA REFLECTION",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = locStrings.dharmaReflection,
+                                    style = RamayanLocalizationModule.adaptTextStyle(MaterialTheme.typography.labelSmall, language.code),
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
                                 Text(
-                                    text = episode.dharmaLesson,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontStyle = FontStyle.Italic,
-                                        fontSize = (15f * fontScale).sp
+                                    text = displayDharma,
+                                    style = RamayanLocalizationModule.adaptTextStyle(
+                                        MaterialTheme.typography.bodyLarge.copy(
+                                            fontStyle = FontStyle.Italic,
+                                            fontSize = (15f * fontScale).sp
+                                        ),
+                                        language.code
                                     ),
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )

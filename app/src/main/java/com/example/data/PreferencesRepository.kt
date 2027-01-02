@@ -18,7 +18,8 @@ data class UserPreferences(
     val darkMode: Boolean? = null, // null = follow system
     val readerFontScale: Float = 1.0f,
     val speechRate: Float = 1.0f,
-    val lastEpisodeId: String = "ep_01"
+    val lastEpisodeId: String = "ep_01",
+    val autoTranslateOnSwitch: Boolean = true
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -29,6 +30,7 @@ class PreferencesRepository(private val context: Context) {
         val FONT_SCALE = floatPreferencesKey("reader_font_scale")
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
         val LAST_EPISODE_ID = stringPreferencesKey("last_episode_id")
+        val AUTO_TRANSLATE_ON_SWITCH = booleanPreferencesKey("auto_translate_on_switch")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -42,7 +44,8 @@ class PreferencesRepository(private val context: Context) {
             darkMode = darkMode,
             readerFontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.5f),
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.7f, 1.6f),
-            lastEpisodeId = prefs[Keys.LAST_EPISODE_ID] ?: "ep_01"
+            lastEpisodeId = prefs[Keys.LAST_EPISODE_ID] ?: "ep_01",
+            autoTranslateOnSwitch = prefs[Keys.AUTO_TRANSLATE_ON_SWITCH] ?: true
         )
     }
 
@@ -67,5 +70,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLastEpisodeId(episodeId: String) {
         context.dataStore.edit { it[Keys.LAST_EPISODE_ID] = episodeId }
+    }
+
+    suspend fun setAutoTranslateOnSwitch(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_TRANSLATE_ON_SWITCH] = enabled }
     }
 }
